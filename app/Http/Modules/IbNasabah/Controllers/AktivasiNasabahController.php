@@ -3,19 +3,27 @@
 namespace App\Http\Modules\IbNasabah\Controllers;
 
 use App\Http\Controllers\Controller;
+use App\Http\Modules\IbNasabah\Exceptions\KodeAktivasiTidakBerlaku;
 use App\Http\Modules\IbNasabah\Requests\AktivasiRequest;
 use App\Http\Modules\IbNasabah\Services\AkunNasabahService;
+use App\Http\Modules\IbNasabah\Services\BatasPasswordService;
+use App\Http\Modules\IbNasabah\Services\KodeAktivasiService;
 use App\Http\Modules\IbNasabah\Services\VerifikasiAktivasiService;
+use App\Http\Modules\IbNasabah\Support\BatasPercobaan;
+use App\Http\Modules\Nasabah\Models\Nasabah;
+use Closure;
+use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
+use SensitiveParameter;
 
 /**
  * Aktivasi Internet Banking oleh nasabah sendiri:
  *  1. POST /aktivasi/cek  — NISN (siswa) / No. nasabah (guru, lembaga) + nomor rekening.
  *  2. POST /aktivasi      — data pribadi + No. HP (ID login) + password, dalam sesi yang sama (web)
  *     atau dengan `aktivasi_token` dari langkah 1 (aplikasi mobile tanpa sesi).
+ * Bila IB_KODE_AKTIVASI_WAJIB menyala, langkah 1 juga meminta `kode_aktivasi` dari teller.
  * Sesudahnya nasabah login dengan No. HP + password.
  */
 class AktivasiNasabahController extends Controller
@@ -26,45 +34,59 @@ class AktivasiNasabahController extends Controller
 
     public const PESAN_GAGAL = 'NISN/No. nasabah atau nomor rekening tidak cocok.';
 
-    public function __construct(protected AkunNasabahService $akun, protected VerifikasiAktivasiService $verifikasi) {}
+    public const PESAN_GAGAL_KODE = 'Data aktivasi tidak cocok. Periksa NISN/No. nasabah, nomor rekening, dan kode aktivasi.';
+
+    public const PESAN_KODE_KOSONG = 'Kode aktivasi wajib diisi. Minta kode ke teller Bank Mini.';
+
+    public function __construct(
+        protected AkunNasabahService $akun,
+        protected VerifikasiAktivasiService $verifikasi,
+        protected KodeAktivasiService $kode,
+        protected BatasPasswordService $password,
+    ) {}
 
     public function cek(Request $request): JsonResponse
     {
+        $wajibKode = $this->kode->wajib();
+
         $data = $request->validate([
             'identitas' => ['required', 'string', 'max:50'],
             'no_rekening' => ['required', 'string', 'max:50'],
+            // Saklar mati: field ini tidak dibaca sama sekali.
+            ...($wajibKode ? ['kode_aktivasi' => [$this->kodeTerisi()]] : []),
         ], [
             'identitas.required' => 'NISN / No. nasabah wajib diisi.',
             'no_rekening.required' => 'Nomor rekening wajib diisi.',
         ]);
 
-        $kunci = 'ib-aktivasi|'.Str::lower(trim($data['identitas'])).'|'.$request->ip();
-
-        if (RateLimiter::tooManyAttempts($kunci, self::BATAS_GAGAL)) {
-            $detik = RateLimiter::availableIn($kunci);
-
-            return response()->json([
-                'message' => 'Terlalu banyak percobaan aktivasi. Coba lagi dalam '.max(1, (int) ceil($detik / 60)).' menit.',
-                'retry_after' => $detik,
-            ], 429, ['Retry-After' => (string) $detik]);
-        }
+        $batas = $this->batas($data['identitas'], $request->ip(), $wajibKode);
+        $batas->ambil();
 
         $nasabah = $this->akun->cariNasabahAktivasi($data['identitas'], $data['no_rekening']);
 
-        if (! $nasabah) {
-            RateLimiter::hit($kunci, 60);
+        // Collation database menyamakan mis. angka lebar (０) dengan angka biasa; tanpa pemeriksaan
+        // ini batas per identitas bisa dihindari dengan mengganti bentuk penulisannya.
+        if ($nasabah && $wajibKode && ! $this->identitasPersis($nasabah, $data['identitas'])) {
+            $nasabah = null;
+        }
+
+        $sudahAktif = (bool) $nasabah?->akunIb()->exists();
+        $kode = $nasabah && $wajibKode && ! $sudahAktif ? $this->kode->cocok($nasabah, $data['kode_aktivasi']) : null;
+
+        if (! $nasabah || ($wajibKode && ! $sudahAktif && ! $kode)) {
             $this->verifikasi->lupakanSesi($request);
+            $pesan = $wajibKode ? self::PESAN_GAGAL_KODE : self::PESAN_GAGAL;
 
             return response()->json([
-                'message' => self::PESAN_GAGAL,
-                'errors' => ['identitas' => [self::PESAN_GAGAL]],
-                'sisa_percobaan' => max(0, self::BATAS_GAGAL - RateLimiter::attempts($kunci)),
+                'message' => $pesan,
+                'errors' => ['identitas' => [$pesan]],
+                'sisa_percobaan' => $batas->sisa(),
             ], 422);
         }
 
-        RateLimiter::clear($kunci);
+        $batas->lupakan();
 
-        if ($nasabah->akunIb()->exists()) {
+        if ($sudahAktif) {
             return $this->sudahAktivasi();
         }
 
@@ -73,14 +95,19 @@ class AktivasiNasabahController extends Controller
             'kelas' => $nasabah->kelas,
             'jenis_nasabah' => $nasabah->jenis,
             'wajib_wali' => $nasabah->jenis === 'siswa',
-            ...$this->verifikasi->simpan($request, $nasabah),
+            ...$this->verifikasi->simpan($request, $nasabah, $kode?->id),
         ]]);
     }
 
     public function simpan(AktivasiRequest $request): JsonResponse
     {
         $data = $request->validated();
-        $akun = $this->akun->aktivasi($request->nasabah(), $data);
+
+        try {
+            $akun = $this->akun->aktivasi($request->nasabah(), $data, $request->kodeId());
+        } catch (KodeAktivasiTidakBerlaku) {
+            $request->tolakVerifikasi();
+        }
 
         if (! $akun) {
             $this->verifikasi->lupakanSesi($request);
@@ -89,11 +116,59 @@ class AktivasiNasabahController extends Controller
         }
 
         $this->verifikasi->dipakai($request);
+        // Nasabah yang terkunci karena lupa password lalu direset bisa langsung login.
+        $this->password->login($akun->no_hp, $request->ip())->lupakan();
 
         return response()->json([
             'message' => 'Aktivasi berhasil. Silakan masuk menggunakan No. HP dan password Anda.',
             'data' => ['no_hp' => $akun->no_hp],
         ], 201);
+    }
+
+    /**
+     * 5 gagal per menit per identitas + IP. Saat kode wajib ditambah batas per identitas dari semua
+     * IP, dihitung dari identitas yang diketik sehingga sama untuk yang terdaftar maupun tidak.
+     */
+    protected function batas(string $identitas, ?string $ip, bool $wajibKode): BatasPercobaan
+    {
+        return new BatasPercobaan([
+            ['kunci' => 'ib-aktivasi|'.Str::lower(trim($identitas)).'|'.$ip, 'maks' => self::BATAS_GAGAL, 'detik' => 60],
+            ...($wajibKode ? [[
+                'kunci' => 'ib-aktivasi|'.$this->akun->bakuIdentitas($identitas),
+                'maks' => max(1, (int) config('ib.kode_aktivasi.maks_gagal')),
+                'detik' => 60 * max(1, (int) config('ib.kode_aktivasi.menit_gagal')),
+            ]] : []),
+        ], 'Terlalu banyak percobaan aktivasi.');
+    }
+
+    protected function identitasPersis(Nasabah $nasabah, string $identitas): bool
+    {
+        $baku = $this->akun->bakuIdentitas($identitas);
+
+        return $baku !== '' && in_array($baku, [
+            $this->akun->bakuIdentitas($nasabah->nisn),
+            $this->akun->bakuIdentitas($nasabah->nomor),
+        ], true);
+    }
+
+    /**
+     * Aturan implisit (tetap jalan saat field tidak dikirim): kode berisi sesuatu selain spasi/strip.
+     */
+    protected function kodeTerisi(): ValidationRule
+    {
+        return new class($this->kode) implements ValidationRule
+        {
+            public bool $implicit = true;
+
+            public function __construct(protected KodeAktivasiService $kode) {}
+
+            public function validate(string $attribute, #[SensitiveParameter] mixed $value, Closure $fail): void
+            {
+                if ($this->kode->normalisasi($value) === '') {
+                    $fail(AktivasiNasabahController::PESAN_KODE_KOSONG);
+                }
+            }
+        };
     }
 
     protected function sudahAktivasi(): JsonResponse

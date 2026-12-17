@@ -7,23 +7,20 @@ use App\Http\Middleware\AutentikasiNasabah;
 use App\Http\Modules\IbNasabah\Models\AkunNasabah;
 use App\Http\Modules\IbNasabah\Resources\MeResource;
 use App\Http\Modules\IbNasabah\Services\AkunNasabahService;
+use App\Http\Modules\IbNasabah\Services\BatasPasswordService;
 use App\Http\Modules\IbNasabah\Services\TokenNasabahService;
+use App\Http\Modules\IbNasabah\Support\BatasPercobaan;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Facades\RateLimiter;
-use Illuminate\Support\Str;
 
 class AuthNasabahController extends Controller
 {
-    public const BATAS_GAGAL = 5;
-
     public const PESAN_GAGAL = 'No. HP atau password salah.';
 
-    public function __construct(protected AkunNasabahService $akun) {}
+    public function __construct(protected AkunNasabahService $akun, protected BatasPasswordService $password) {}
 
     /**
      * Login web (provita-ib): sesi cookie.
@@ -55,7 +52,13 @@ class AuthNasabahController extends Controller
         ]);
 
         $akun = $this->periksaKredensial($request, $data, $data['device_name']);
-        $baru = $token->terbitkan($akun, $data['device_name']) ?? $this->gagal($this->kunciGagal($request, $data['no_hp']));
+        $baru = $token->terbitkan($akun, $data['device_name']);
+
+        if (! $baru) {
+            $batas = $this->password->login($data['no_hp'], $request->ip());
+            $batas->ambil();
+            $this->gagal($batas);
+        }
 
         $this->akun->catatLogin($akun, $request, true, $data['device_name']);
         $this->log($akun, 'login', 'Login Internet Banking (aplikasi mobile)', $request, $data['device_name']);
@@ -91,17 +94,9 @@ class AuthNasabahController extends Controller
         ], ['no_hp.required' => 'No. HP wajib diisi.', 'password.required' => 'Password wajib diisi.', ...$pesan]);
     }
 
-    protected function kunciGagal(Request $request, string $noHp): string
-    {
-        $baku = $this->akun->normalisasiHp($noHp);
-
-        return 'ib-login|'.($baku !== '' ? $baku : Str::lower(trim($noHp))).'|'.$request->ip();
-    }
-
     /**
-     * Akun dari No. HP (format 08…, 62…, atau +62…) + password. No. HP tidak dikenal dan password
-     * salah dijawab dengan pesan yang sama. Maksimal 5 kali gagal per menit per No. HP + IP, dihitung
-     * bersama untuk login web dan token.
+     * Akun dari No. HP (format 08…, 62…, atau +62…) + password. No. HP tidak dikenal, akun nonaktif,
+     * dan password salah dijawab sama, termasuk lama prosesnya. Batas gagal: lihat BatasPasswordService.
      *
      * @param  array<string, string>  $data
      *
@@ -109,46 +104,36 @@ class AuthNasabahController extends Controller
      */
     protected function periksaKredensial(Request $request, array $data, ?string $perangkat = null): AkunNasabah
     {
-        $noHp = $this->akun->normalisasiHp($data['no_hp']);
-        $kunci = $this->kunciGagal($request, $data['no_hp']);
+        $batas = $this->password->login($data['no_hp'], $request->ip());
+        $batas->ambil();
 
-        if (RateLimiter::tooManyAttempts($kunci, self::BATAS_GAGAL)) {
-            $detik = RateLimiter::availableIn($kunci);
+        $akun = $this->akun->cariAkun($data['no_hp']);
 
-            throw new HttpResponseException(response()->json([
-                'message' => 'Terlalu banyak percobaan login. Coba lagi dalam '.max(1, (int) ceil($detik / 60)).' menit.',
-                'retry_after' => $detik,
-            ], 429, ['Retry-After' => (string) $detik]));
-        }
-
-        $akun = $this->akun->cariAkun($noHp);
-
-        if (! $akun || ! $akun->bisaLogin() || ! Hash::check($data['password'], $akun->password)) {
+        // Password selalu diperiksa lebih dulu, juga untuk akun nonaktif, agar lamanya sama.
+        if (! $this->password->cocok($data['password'], $akun) || ! $akun->bisaLogin()) {
             if ($akun) {
                 $this->akun->catatLogin($akun, $request, false, $perangkat);
             }
 
-            $this->gagal($kunci);
+            $this->gagal($batas);
         }
 
-        RateLimiter::clear($kunci);
+        $batas->lupakan();
 
         return $akun;
     }
 
     /**
-     * Catat percobaan gagal dan jawab 422 dengan pesan yang sama untuk semua penyebab.
+     * Jawab 422 dengan pesan yang sama untuk semua penyebab.
      *
      * @throws HttpResponseException
      */
-    protected function gagal(string $kunci): never
+    protected function gagal(BatasPercobaan $batas): never
     {
-        RateLimiter::hit($kunci, 60);
-
         throw new HttpResponseException(response()->json([
             'message' => self::PESAN_GAGAL,
             'errors' => ['no_hp' => [self::PESAN_GAGAL]],
-            'sisa_percobaan' => max(0, self::BATAS_GAGAL - RateLimiter::attempts($kunci)),
+            'sisa_percobaan' => $batas->sisa(),
         ], 422));
     }
 

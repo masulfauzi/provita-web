@@ -2,6 +2,7 @@
 
 namespace App\Http\Modules\IbNasabah\Services;
 
+use App\Http\Modules\IbNasabah\Exceptions\KodeAktivasiTidakBerlaku;
 use App\Http\Modules\IbNasabah\Models\AkunNasabah;
 use App\Http\Modules\IbNasabah\Models\LoginNasabah;
 use App\Http\Modules\IbNasabah\Requests\SimpanProfilRequest;
@@ -14,6 +15,8 @@ use Illuminate\Support\Facades\DB;
 
 class AkunNasabahService
 {
+    public function __construct(protected KodeAktivasiService $kode) {}
+
     /**
      * Bentuk baku No. HP: angka saja, awalan +62/62 menjadi 0, mis. "+62 812-3456-7890" → "081234567890".
      */
@@ -69,19 +72,36 @@ class AkunNasabahService
     }
 
     /**
+     * Bentuk baku identitas aktivasi untuk batas percobaan: "nsb-000123", "000123" → "000123".
+     */
+    public function bakuIdentitas(?string $identitas): string
+    {
+        $baku = preg_replace('/[^A-Z0-9]/', '', strtoupper((string) $identitas));
+
+        return str_starts_with($baku, 'NSB') ? substr($baku, 3) : $baku;
+    }
+
+    /**
      * Buat akun dari aktivasi sekaligus menyimpan data pribadi. Null bila nasabah ternyata sudah
-     * punya akun (aktivasi bersamaan).
+     * punya akun (aktivasi bersamaan). Saat kode aktivasi wajib, kode dihabiskan dalam transaksi
+     * yang sama.
      *
      * @param  array<string, mixed>  $data  field profil + no_hp + password
+     * @param  string|null  $kodeId  kode aktivasi yang diverifikasi di langkah 1
+     *
+     * @throws KodeAktivasiTidakBerlaku
      */
-    public function aktivasi(Nasabah $nasabah, array $data): ?AkunNasabah
+    public function aktivasi(Nasabah $nasabah, array $data, ?string $kodeId = null): ?AkunNasabah
     {
-        return DB::transaction(function () use ($nasabah, $data) {
+        return DB::transaction(function () use ($nasabah, $data, $kodeId) {
             Nasabah::query()->whereKey($nasabah->id)->lockForUpdate()->first();
 
             if ($nasabah->akunIb()->exists()) {
                 return null;
             }
+
+            $wajibKode = $this->kode->wajib();
+            $wajibKode ? $this->kode->pakai($kodeId, $nasabah->id) : $this->kode->hanguskan($nasabah->id);
 
             $akun = $nasabah->akunIb()->create([
                 'no_hp' => $data['no_hp'],
@@ -92,6 +112,12 @@ class AkunNasabahService
             ]);
 
             $this->simpanProfil($akun, $data, 'aktivasi', 'Aktivasi Internet Banking');
+
+            if ($wajibKode) {
+                activity('nasabah')->performedOn($nasabah)->causedBy($akun)->event('pakai_kode_aktivasi')
+                    ->withProperties(['nasabah' => $nasabah->nomor])
+                    ->log('Kode aktivasi Internet Banking dipakai');
+            }
 
             return $akun;
         });
@@ -206,6 +232,7 @@ class AkunNasabahService
         $nasabah = $akun->nasabah;
         $akun->tokens()->delete();
         $akun->delete();
+        $this->kode->hanguskan($nasabah->id);
 
         activity('nasabah')->performedOn($nasabah)->causedBy($penyebab)->event($event)
             ->withProperties(['nasabah' => $nasabah->nomor, 'no_hp' => $akun->no_hp, ...$properti])

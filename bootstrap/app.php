@@ -55,6 +55,9 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->redirectUsersTo('/dashboard');
     })
     ->withExceptions(function (Exceptions $exceptions): void {
+        // Isian yang tidak boleh tersimpan di sesi (old input) saat validasi gagal.
+        $exceptions->dontFlash(['kode_aktivasi', 'aktivasi_token', 'password_lama']);
+
         // Halaman error 403/404/500 dirender oleh Inertia (bukan Blade) untuk request web.
         $exceptions->respond(function (Response $response, Throwable $exception, Request $request) {
             $status = $response->getStatusCode();

@@ -2,6 +2,7 @@
 
 namespace App\Http\Modules\IbNasabah\Requests;
 
+use App\Http\Modules\IbNasabah\Rules\PasswordSaatIni;
 use Illuminate\Foundation\Http\FormRequest;
 
 class HapusAkunRequest extends FormRequest
@@ -12,7 +13,7 @@ class HapusAkunRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'password' => ['bail', 'required', 'string', 'current_password:nasabah'],
+            'password' => ['bail', 'required', 'string', new PasswordSaatIni($this->user('nasabah'))],
         ];
     }
 
@@ -20,7 +21,6 @@ class HapusAkunRequest extends FormRequest
     {
         return [
             'password.required' => 'Password saat ini wajib diisi.',
-            'password.current_password' => 'Password saat ini salah.',
         ];
     }
 }

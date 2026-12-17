@@ -22,12 +22,13 @@ class VerifikasiAktivasiService
     public const FIELD_TOKEN = 'aktivasi_token';
 
     /**
+     * @param  string|null  $kodeId  id kode aktivasi yang diverifikasi (bukan kodenya)
      * @return array{berlaku_sampai: string, aktivasi_token?: string}
      */
-    public function simpan(Request $request, Nasabah $nasabah): array
+    public function simpan(Request $request, Nasabah $nasabah, ?string $kodeId = null): array
     {
         $berlakuSampai = now()->addMinutes((int) config('ib.aktivasi_menit', 15));
-        $data = ['nasabah_id' => $nasabah->id, 'berlaku_sampai' => $berlakuSampai->toIso8601String()];
+        $data = ['nasabah_id' => $nasabah->id, 'kode_id' => $kodeId, 'berlaku_sampai' => $berlakuSampai->toIso8601String()];
 
         if ($request->hasSession()) {
             $request->session()->put(self::KUNCI_SESI, $data);
@@ -42,9 +43,11 @@ class VerifikasiAktivasiService
     }
 
     /**
-     * ID nasabah yang sudah diverifikasi, atau null bila belum/kedaluwarsa.
+     * Nasabah (dan kode aktivasi) yang sudah diverifikasi, atau null bila belum/kedaluwarsa.
+     *
+     * @return array{nasabah_id: string, kode_id: string|null}|null
      */
-    public function nasabahId(Request $request): ?string
+    public function hasil(Request $request): ?array
     {
         $token = $request->input(self::FIELD_TOKEN);
 
@@ -54,7 +57,11 @@ class VerifikasiAktivasiService
             default => null,
         };
 
-        return is_array($data) && ! Carbon::parse($data['berlaku_sampai'])->isPast() ? $data['nasabah_id'] : null;
+        if (! is_array($data) || Carbon::parse($data['berlaku_sampai'])->isPast()) {
+            return null;
+        }
+
+        return ['nasabah_id' => $data['nasabah_id'], 'kode_id' => $data['kode_id'] ?? null];
     }
 
     /**

@@ -3,10 +3,10 @@
 namespace App\Http\Modules\IbNasabah\Requests;
 
 use App\Http\Modules\IbNasabah\Models\AkunNasabah;
+use App\Http\Modules\IbNasabah\Rules\PasswordSaatIni;
 use App\Http\Modules\IbNasabah\Services\AkunNasabahService;
 use Closure;
 use Illuminate\Foundation\Http\FormRequest;
-use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\Rule;
 
 class GantiNoHpRequest extends FormRequest
@@ -30,11 +30,7 @@ class GantiNoHpRequest extends FormRequest
         $akun = $this->user('nasabah');
 
         return [
-            'password' => ['required', 'string', function (string $attribute, mixed $value, Closure $fail) use ($akun) {
-                if (! Hash::check((string) $value, $akun->password)) {
-                    $fail('Password saat ini salah.');
-                }
-            }],
+            'password' => ['bail', 'required', 'string', new PasswordSaatIni($akun)],
             'no_hp' => [
                 'required', 'string', 'regex:'.SimpanProfilRequest::POLA_HP,
                 function (string $attribute, mixed $value, Closure $fail) use ($akun) {

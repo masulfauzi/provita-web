@@ -61,6 +61,25 @@ return [
     // Lama sesi aktivasi (menit) antara verifikasi NISN/rekening dan pengisian data.
     'aktivasi_menit' => 15,
 
+    // Kode aktivasi dari teller. Saklar `wajib` mati: kode diabaikan, aktivasi seperti semula.
+    'kode_aktivasi' => [
+        'wajib' => filter_var(env('IB_KODE_AKTIVASI_WAJIB', false), FILTER_VALIDATE_BOOL),
+        'hari_berlaku' => (int) env('IB_KODE_AKTIVASI_HARI', 14),
+        // Jumlah slip terbanyak dalam satu PDF.
+        'maks_massal' => 500,
+        // Batas gagal per identitas dari semua IP (hanya saat wajib). Jendelanya pendek agar orang
+        // lain tidak bisa mengunci nasabah lama-lama.
+        'maks_gagal' => (int) env('IB_AKTIVASI_MAKS_GAGAL', 15),
+        'menit_gagal' => (int) env('IB_AKTIVASI_MENIT_GAGAL', 5),
+    ],
+
+    // Batas gagal login per No. HP dari semua IP, dan batas salah password per akun saat ganti
+    // password, ganti No. HP, dan hapus akun.
+    'batas_password' => [
+        'maks_gagal' => (int) env('IB_LOGIN_MAKS_GAGAL', 20),
+        'menit' => (int) env('IB_LOGIN_MENIT_GAGAL', 60),
+    ],
+
     // Batas rentang mutasi & riwayat login.
     'mutasi_maks_bulan' => 3,
     'riwayat_login_disimpan' => 50,

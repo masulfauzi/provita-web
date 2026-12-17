@@ -4,6 +4,7 @@ namespace App\Http\Modules\IbNasabah\Requests;
 
 use App\Http\Modules\IbNasabah\Rules\PasswordNasabah;
 use App\Http\Modules\IbNasabah\Services\AkunNasabahService;
+use App\Http\Modules\IbNasabah\Services\KodeAktivasiService;
 use App\Http\Modules\IbNasabah\Services\VerifikasiAktivasiService;
 use App\Http\Modules\Nasabah\Models\Nasabah;
 use Illuminate\Http\Exceptions\HttpResponseException;
@@ -17,20 +18,41 @@ class AktivasiRequest extends SimpanProfilRequest
 {
     protected ?Nasabah $nasabahAktivasi = null;
 
+    protected ?string $kodeId = null;
+
     public function authorize(): bool
     {
-        $nasabahId = app(VerifikasiAktivasiService::class)->nasabahId($this);
+        $hasil = app(VerifikasiAktivasiService::class)->hasil($this);
 
-        if ($nasabahId === null) {
+        if ($hasil === null) {
             return false;
         }
 
-        $this->nasabahAktivasi = Nasabah::query()->whereKey($nasabahId)->where('is_active', true)->first();
+        $this->kodeId = $hasil['kode_id'];
+        $this->nasabahAktivasi = Nasabah::query()->whereKey($hasil['nasabah_id'])->where('is_active', true)->first();
 
-        return $this->nasabahAktivasi !== null;
+        if ($this->nasabahAktivasi === null) {
+            return false;
+        }
+
+        // Ditolak lebih awal agar nasabah tidak mengisi ulang formulir sia-sia; penentunya tetap di
+        // transaksi aktivasi. Nasabah yang sudah punya akun diteruskan untuk dijawab 409.
+        $kode = app(KodeAktivasiService::class);
+
+        return ! $kode->wajib()
+            || $kode->masihBerlaku($this->kodeId, $this->nasabahAktivasi->id)
+            || $this->nasabahAktivasi->akunIb()->exists();
     }
 
     protected function failedAuthorization(): void
+    {
+        $this->tolakVerifikasi();
+    }
+
+    /**
+     * @throws HttpResponseException 403 VERIFIKASI_DIPERLUKAN: ulangi dari langkah 1
+     */
+    public function tolakVerifikasi(): never
     {
         app(VerifikasiAktivasiService::class)->lupakanSesi($this);
 
@@ -43,6 +65,14 @@ class AktivasiRequest extends SimpanProfilRequest
     public function nasabah(): Nasabah
     {
         return $this->nasabahAktivasi;
+    }
+
+    /**
+     * ID kode aktivasi dari langkah 1; null bila saklar kode mati saat itu.
+     */
+    public function kodeId(): ?string
+    {
+        return $this->kodeId;
     }
 
     protected function prepareForValidation(): void
