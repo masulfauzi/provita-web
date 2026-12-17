@@ -14,6 +14,7 @@
         "nasabah.hapus": { "label": "Hapus / nonaktifkan nasabah", "roles": [] },
         "nasabah.impor": { "label": "Impor data nasabah dari sistem lama (Excel)", "roles": [] },
         "nasabah.reset_password_ib": { "label": "Reset akun Internet Banking nasabah", "roles": ["teller"] },
+        "nasabah.kode_aktivasi": { "label": "Terbitkan kode aktivasi Internet Banking", "roles": ["teller"] },
         "siswa_sekolah.lihat": { "label": "Cari data siswa sekolah (Daftar siswa)", "roles": ["teller", "admin"] }
     }
 }

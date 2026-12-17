@@ -4,6 +4,7 @@ namespace App\Http\Modules\Nasabah\Controllers;
 
 use App\Http\Controllers\Controller;
 use App\Http\Modules\IbNasabah\Services\AkunNasabahService;
+use App\Http\Modules\IbNasabah\Services\KodeAktivasiService;
 use App\Http\Modules\Nasabah\Exceptions\DataSiswaTidakTersedia;
 use App\Http\Modules\Nasabah\Models\Nasabah;
 use App\Http\Modules\Nasabah\Requests\StoreNasabahRequest;
@@ -97,7 +98,7 @@ class NasabahController extends Controller
             ->with('success', "Nasabah {$nasabah->nama} terdaftar dengan nomor {$nasabah->nomor}.");
     }
 
-    public function show(Nasabah $nasabah): Response
+    public function show(Request $request, Nasabah $nasabah, KodeAktivasiService $kode): Response
     {
         Gate::authorize('view', $nasabah);
 
@@ -109,6 +110,8 @@ class NasabahController extends Controller
                 ->orderBy('nomor')
                 ->get(['id', 'nomor', 'jenis_rekening_id', 'saldo', 'status', 'tanggal_buka', 'tanggal_tutup']),
             'akunIb' => $this->statusAkunIb($nasabah),
+            'kodeAktivasi' => $request->user()->can('nasabah.kode_aktivasi') ? $kode->status($nasabah) : null,
+            'kodeWajib' => $kode->wajib(),
             ...$this->options(),
         ]);
     }
@@ -174,16 +177,16 @@ class NasabahController extends Controller
 
     /**
      * Reset akun Internet Banking: akun dihapus (semua sesi berakhir), nasabah harus aktivasi ulang
-     * dengan NISN/No. nasabah + nomor rekening, lalu membuat No. HP & password baru.
+     * dengan NISN/No. nasabah + nomor rekening (+ kode aktivasi baru bila wajib), lalu membuat No. HP & password baru.
      */
-    public function resetAkunIb(Request $request, Nasabah $nasabah, AkunNasabahService $akun): RedirectResponse
+    public function resetAkunIb(Request $request, Nasabah $nasabah, AkunNasabahService $akun, KodeAktivasiService $kode): RedirectResponse
     {
         if (! $akun->resetAkun($nasabah, $request->user())) {
             return back()->with('error', "{$nasabah->nama} belum mengaktivasi Internet Banking.");
         }
 
         return redirect()->route('nasabah.show', $nasabah)
-            ->with('success', "Akun Internet Banking {$nasabah->nama} direset. Nasabah perlu aktivasi ulang.");
+            ->with('success', "Akun Internet Banking {$nasabah->nama} direset. Nasabah perlu aktivasi ulang".($kode->wajib() ? ' dengan kode aktivasi baru.' : '.'));
     }
 
     /**

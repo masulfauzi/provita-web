@@ -11,6 +11,7 @@ import DateText from '@/Components/DateText.vue';
 import MoneyText from '@/Components/MoneyText.vue';
 import PageHeader from '@/Components/PageHeader.vue';
 import { usePermission } from '@/composables/usePermission';
+import KodeAktivasi from '@modules/Nasabah/Components/KodeAktivasi.vue';
 
 const props = defineProps({
     item: { type: Object, required: true },
@@ -19,6 +20,8 @@ const props = defineProps({
     jenisKelaminOptions: { type: Array, default: () => [] },
     waliOptions: { type: Array, default: () => [] },
     akunIb: { type: Object, default: null },
+    kodeAktivasi: { type: Object, default: null },
+    kodeWajib: { type: Boolean, default: false },
 });
 
 const { can } = usePermission();
@@ -65,7 +68,7 @@ const identitasAktivasi = computed(() =>
 function resetAkunIb() {
     confirm.require({
         header: 'Reset akun Internet Banking',
-        message: `Akun Internet Banking ${props.item.nama} dihapus dan semua sesinya berakhir. Nasabah harus aktivasi ulang dengan ${identitasAktivasi.value[0]} + nomor rekening, lalu membuat No. HP dan password baru. Lanjutkan?`,
+        message: `Akun Internet Banking ${props.item.nama} dihapus dan semua sesinya berakhir. Nasabah harus aktivasi ulang dengan ${identitasAktivasi.value[0]} + nomor rekening${props.kodeWajib ? ' + kode aktivasi baru dari teller' : ''}, lalu membuat No. HP dan password baru. Lanjutkan?`,
         icon: 'pi pi-refresh',
         rejectProps: { label: 'Batal', severity: 'secondary', text: true },
         acceptProps: { label: 'Ya, reset', severity: 'warn' },
@@ -135,8 +138,12 @@ function toggleActive() {
                     <Tag value="Belum aktivasi" severity="secondary" class="mt-1" />
                     <p class="mt-2 text-sm text-muted-color">
                         Nasabah mengaktivasi sendiri di aplikasi Internet Banking dengan
-                        <strong>{{ identitasAktivasi[0] }} {{ identitasAktivasi[1] }}</strong> dan salah satu nomor
-                        rekeningnya, lalu login memakai No. HP.
+                        <strong>{{ identitasAktivasi[0] }} {{ identitasAktivasi[1] }}</strong
+                        >{{
+                            kodeWajib
+                                ? ', salah satu nomor rekeningnya, dan kode aktivasi dari teller'
+                                : ' dan salah satu nomor rekeningnya'
+                        }}, lalu login memakai No. HP.
                     </p>
                 </template>
                 <div v-else class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
@@ -166,6 +173,7 @@ function toggleActive() {
                 @click="resetAkunIb"
             />
         </div>
+        <KodeAktivasi v-if="kodeAktivasi && !akunIb && item.is_active" :nasabah="item" :status="kodeAktivasi" />
     </div>
 
     <div v-if="can('rekening.lihat')" class="card mt-5 max-w-3xl">

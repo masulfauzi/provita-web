@@ -67,6 +67,9 @@ function lihat(event) {
     <Head title="Nasabah" />
 
     <PageHeader title="Nasabah" subtitle="Siswa, guru, dan karyawan yang terdaftar di Bank Provita">
+        <Link v-if="can('nasabah.kode_aktivasi')" href="/nasabah/kode-aktivasi">
+            <Button label="Kode aktivasi" icon="pi pi-key" severity="secondary" outlined />
+        </Link>
         <Link v-if="can('nasabah.impor')" href="/nasabah/impor">
             <Button label="Impor dari Excel" icon="pi pi-upload" severity="secondary" outlined />
         </Link>
