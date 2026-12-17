@@ -40,11 +40,11 @@ Cookie bersifat `HttpOnly` dan `SameSite=Lax`.
 **Frontend `provita-ib`:**
 
 ```
-VITE_API_URL=https://api.<domain>/api/v1   # lokal: http://localhost:8000/api/v1
+VITE_API_URL=https://api.<domain>   # origin saja; lokal: http://localhost:8000
 VITE_USE_MOCK=false
 ```
 
-> Frontend memanggil semua path relatif terhadap `VITE_API_URL`, termasuk `/sanctum/csrf-cookie`. Karena itu `VITE_API_URL` **harus berakhiran `/api/v1`**. CSRF cookie tersedia di root (`/sanctum/csrf-cookie`) maupun di `/api/v1/sanctum/csrf-cookie`.
+> `VITE_API_URL` diisi **origin saja, tanpa `/api/v1`**: provita-ib menambahkan `VITE_API_PREFIX` (`/api/v1`) sendiri untuk endpoint, dan mengambil CSRF cookie dari `/sanctum/csrf-cookie` di root.
 
 **Header dari frontend:**
 - `Accept: application/json`
@@ -446,4 +446,4 @@ Validasi tanggal (`422` di `dari`):
    - **belum aktivasi:** NISN `0090025039` + rekening `25039` (untuk mencoba alur aktivasi);
    - **aktif:** login `081234567891` / `Provita2026`;
    - **aktif, data lengkap:** login `081234567890` / `Provita2026`.
-2. **Frontend** (`provita-ib`): `VITE_USE_MOCK=false VITE_API_URL=http://localhost:8000/api/v1 npm run dev`.
+2. **Frontend** (`provita-ib`): `VITE_USE_MOCK=false VITE_API_URL=http://localhost:8000 npm run dev`.
