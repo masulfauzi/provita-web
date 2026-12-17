@@ -5,6 +5,7 @@ namespace App\Http\Modules\IbNasabah\Controllers;
 use App\Http\Controllers\Controller;
 use App\Http\Modules\IbNasabah\Requests\AktivasiRequest;
 use App\Http\Modules\IbNasabah\Services\AkunNasabahService;
+use App\Http\Modules\IbNasabah\Services\VerifikasiAktivasiService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\RateLimiter;
@@ -13,18 +14,19 @@ use Illuminate\Support\Str;
 /**
  * Aktivasi Internet Banking oleh nasabah sendiri:
  *  1. POST /aktivasi/cek  — NISN (siswa) / No. nasabah (guru, lembaga) + nomor rekening.
- *  2. POST /aktivasi      — data pribadi + No. HP (ID login) + password, dalam sesi yang sama.
+ *  2. POST /aktivasi      — data pribadi + No. HP (ID login) + password, dalam sesi yang sama (web)
+ *     atau dengan `aktivasi_token` dari langkah 1 (aplikasi mobile tanpa sesi).
  * Sesudahnya nasabah login dengan No. HP + password.
  */
 class AktivasiNasabahController extends Controller
 {
-    public const KUNCI_SESI = 'ib_aktivasi';
+    public const KUNCI_SESI = VerifikasiAktivasiService::KUNCI_SESI;
 
     public const BATAS_GAGAL = 5;
 
     public const PESAN_GAGAL = 'NISN/No. nasabah atau nomor rekening tidak cocok.';
 
-    public function __construct(protected AkunNasabahService $akun) {}
+    public function __construct(protected AkunNasabahService $akun, protected VerifikasiAktivasiService $verifikasi) {}
 
     public function cek(Request $request): JsonResponse
     {
@@ -51,7 +53,7 @@ class AktivasiNasabahController extends Controller
 
         if (! $nasabah) {
             RateLimiter::hit($kunci, 60);
-            $request->session()->forget(self::KUNCI_SESI);
+            $this->verifikasi->lupakanSesi($request);
 
             return response()->json([
                 'message' => self::PESAN_GAGAL,
@@ -66,15 +68,12 @@ class AktivasiNasabahController extends Controller
             return $this->sudahAktivasi();
         }
 
-        $berlakuSampai = now()->addMinutes((int) config('ib.aktivasi_menit', 15));
-        $request->session()->put(self::KUNCI_SESI, ['nasabah_id' => $nasabah->id, 'berlaku_sampai' => $berlakuSampai->toIso8601String()]);
-
         return response()->json(['data' => [
             'nama' => $nasabah->nama,
             'kelas' => $nasabah->kelas,
             'jenis_nasabah' => $nasabah->jenis,
             'wajib_wali' => $nasabah->jenis === 'siswa',
-            'berlaku_sampai' => $berlakuSampai->toIso8601String(),
+            ...$this->verifikasi->simpan($request, $nasabah),
         ]]);
     }
 
@@ -82,11 +81,14 @@ class AktivasiNasabahController extends Controller
     {
         $data = $request->validated();
         $akun = $this->akun->aktivasi($request->nasabah(), $data);
-        $request->session()->forget(self::KUNCI_SESI);
 
         if (! $akun) {
+            $this->verifikasi->lupakanSesi($request);
+
             return $this->sudahAktivasi();
         }
+
+        $this->verifikasi->dipakai($request);
 
         return response()->json([
             'message' => 'Aktivasi berhasil. Silakan masuk menggunakan No. HP dan password Anda.',

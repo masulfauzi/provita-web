@@ -2,16 +2,16 @@
 
 namespace App\Http\Modules\IbNasabah\Requests;
 
-use App\Http\Modules\IbNasabah\Controllers\AktivasiNasabahController;
 use App\Http\Modules\IbNasabah\Rules\PasswordNasabah;
 use App\Http\Modules\IbNasabah\Services\AkunNasabahService;
+use App\Http\Modules\IbNasabah\Services\VerifikasiAktivasiService;
 use App\Http\Modules\Nasabah\Models\Nasabah;
 use Illuminate\Http\Exceptions\HttpResponseException;
-use Illuminate\Support\Carbon;
 
 /**
  * Langkah 2 aktivasi: data pribadi + No. HP (ID login) + password. Hanya untuk nasabah yang sudah
- * lolos POST /nasabah/aktivasi/cek dalam sesi yang sama dan belum kedaluwarsa.
+ * lolos POST /nasabah/aktivasi/cek dalam sesi yang sama (atau membawa `aktivasi_token` dari sana)
+ * dan belum kedaluwarsa.
  */
 class AktivasiRequest extends SimpanProfilRequest
 {
@@ -19,20 +19,20 @@ class AktivasiRequest extends SimpanProfilRequest
 
     public function authorize(): bool
     {
-        $sesi = $this->session()->get(AktivasiNasabahController::KUNCI_SESI);
+        $nasabahId = app(VerifikasiAktivasiService::class)->nasabahId($this);
 
-        if (! is_array($sesi) || Carbon::parse($sesi['berlaku_sampai'])->isPast()) {
+        if ($nasabahId === null) {
             return false;
         }
 
-        $this->nasabahAktivasi = Nasabah::query()->whereKey($sesi['nasabah_id'])->where('is_active', true)->first();
+        $this->nasabahAktivasi = Nasabah::query()->whereKey($nasabahId)->where('is_active', true)->first();
 
         return $this->nasabahAktivasi !== null;
     }
 
     protected function failedAuthorization(): void
     {
-        $this->session()->forget(AktivasiNasabahController::KUNCI_SESI);
+        app(VerifikasiAktivasiService::class)->lupakanSesi($this);
 
         throw new HttpResponseException(response()->json([
             'message' => 'Sesi aktivasi tidak ditemukan atau sudah kedaluwarsa. Ulangi verifikasi NISN/No. nasabah dan nomor rekening.',
