@@ -1,9 +1,9 @@
 openapi: 3.1.0
 info:
   title: API Internet Banking Bank Provita
-  version: 2.0.0
+  version: 2.1.0
   description: |
-    API **hanya baca** untuk aplikasi Internet Banking nasabah (`provita-ib`) Bank Mini SMKN 2 Semarang.
+    API **hanya baca** untuk aplikasi Internet Banking nasabah (web `provita-ib` dan aplikasi mobile) Bank Mini SMKN 2 Semarang.
 
     ## Alur nasabah
     1. **Aktivasi (sekali):** `POST /nasabah/aktivasi/cek` (NISN untuk siswa / No. nasabah untuk guru & lembaga
@@ -13,15 +13,23 @@ info:
 
     Lupa password atau kehilangan No. HP: teller menekan **Reset akun IB**, lalu nasabah aktivasi ulang.
 
-    ## Autentikasi (Laravel Sanctum mode SPA)
+    ## Autentikasi aplikasi mobile (Bearer token)
+    1. `POST /nasabah/token` dengan No. HP, password, dan `device_name` → `data.token` (berlaku 30 hari).
+    2. Kirim `Authorization: Bearer <token>` di setiap permintaan. Tanpa cookie, CSRF, maupun header `Origin`.
+    3. `DELETE /nasabah/token` (atau `POST /nasabah/logout`) mencabut token itu saja.
+
+    Token ditolak (`401`) bila kedaluwarsa, dicabut, akun/nasabah dinonaktifkan, akun direset teller, atau password diganti
+    dari perangkat lain. Token petugas tidak berlaku di sini, dan token nasabah tidak berlaku di API petugas.
+
+    ## Autentikasi web (Laravel Sanctum mode SPA)
     1. `GET /sanctum/csrf-cookie` → server memasang cookie `XSRF-TOKEN` dan cookie sesi `provita_ib_session`.
     2. Setiap permintaan mengirim cookie (credentials `include`) dan header `X-XSRF-TOKEN` berisi nilai cookie `XSRF-TOKEN`
        (axios melakukannya otomatis dengan `withCredentials` + `withXSRFToken`).
     3. `POST /nasabah/aktivasi/cek`, `POST /nasabah/aktivasi`, atau `POST /nasabah/login`.
        Sesi berlaku 15 menit sejak aktivitas terakhir; sesi aktivasi (antara cek dan simpan) 15 menit.
 
-    Sesi hanya dibuat untuk origin yang terdaftar di `SANCTUM_STATEFUL_DOMAINS`. Permintaan dari origin lain
-    (mis. curl tanpa header `Origin`) dijawab `419` untuk aktivasi/login dan `401` untuk endpoint lain.
+    Sesi hanya dibuat untuk origin yang terdaftar di `SANCTUM_STATEFUL_DOMAINS`. Permintaan tanpa sesi dijawab `419`
+    untuk login web; aktivasi tanpa sesi memakai `aktivasi_token`; endpoint lain butuh Bearer token (`401` bila tidak ada).
     Agar **Try it out** di halaman ini bekerja, host API juga harus tercantum di `SANCTUM_STATEFUL_DOMAINS`.
 
     ## Konvensi
@@ -42,7 +50,7 @@ tags:
   - name: Aktivasi
     description: Pendaftaran akun oleh nasabah sendiri (sekali), sebelum bisa login.
   - name: Autentikasi
-    description: CSRF, login dengan No. HP, logout, data nasabah yang login, ganti password, ganti No. HP.
+    description: CSRF, login dengan No. HP (cookie atau token), logout, data nasabah yang login, ganti password, ganti No. HP.
   - name: Profil
     description: Data pribadi nasabah.
   - name: Rekening
@@ -50,6 +58,7 @@ tags:
 security:
   - sesiNasabah: []
     xsrf: []
+  - tokenNasabah: []
 
 paths:
   /sanctum/csrf-cookie:
@@ -77,7 +86,8 @@ paths:
         - `no_rekening` boleh **salah satu** rekening milik nasabah yang belum ditutup.
         - Data tidak cocok, rekening milik orang lain/ditutup, maupun nasabah nonaktif dijawab dengan pesan yang sama.
           Maksimal **5 kali gagal per menit per identitas + IP**.
-        - Berhasil: server menyimpan status verifikasi di sesi selama 15 menit (`berlaku_sampai`).
+        - Berhasil: server menyimpan status verifikasi selama 15 menit (`berlaku_sampai`). Dengan sesi web, statusnya di sesi;
+          **tanpa sesi (aplikasi mobile)** respons memuat `aktivasi_token` yang dikirim kembali di langkah 2.
           Respons hanya berisi nama/kelas untuk konfirmasi, tanpa data pribadi lain.
       security:
         - xsrf: []
@@ -132,7 +142,9 @@ paths:
       operationId: aktivasi
       summary: 'Aktivasi langkah 2: data pribadi + No. HP + password'
       description: |
-        Hanya bisa dipanggil dalam **sesi yang sama** setelah `aktivasi/cek` berhasil dan sebelum `berlaku_sampai`.
+        Hanya bisa dipanggil setelah `aktivasi/cek` berhasil dan sebelum `berlaku_sampai`: dalam **sesi yang sama** (web),
+        atau dengan **`aktivasi_token`** dari langkah 1 (aplikasi mobile tanpa sesi). `aktivasi_token` sekali pakai: hangus
+        setelah aktivasi berhasil, tetapi tetap berlaku bila validasi gagal (`422`). Pada permintaan dengan sesi, field ini diabaikan.
         Membuat akun dan menyimpan data pribadi. **Tidak otomatis login**: arahkan nasabah ke halaman login dengan
         `data.no_hp` yang dikembalikan. Maksimal 10 permintaan per menit.
 
@@ -166,7 +178,7 @@ paths:
                 message: Aktivasi berhasil. Silakan masuk menggunakan No. HP dan password Anda.
                 data: { no_hp: '081311112222' }
         '403':
-          description: Belum verifikasi langkah 1 di sesi ini, atau sudah lewat 15 menit. Kembali ke langkah 1.
+          description: Belum verifikasi langkah 1, sudah lewat 15 menit, atau `aktivasi_token` salah/sudah dipakai. Kembali ke langkah 1.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorBerkode' }
@@ -256,12 +268,77 @@ paths:
               schema: { $ref: '#/components/schemas/TerlaluBanyak' }
               example: { message: Terlalu banyak percobaan login. Coba lagi dalam 1 menit., retry_after: 45 }
 
+  /nasabah/token:
+    post:
+      tags: [Autentikasi]
+      operationId: buatToken
+      summary: Login aplikasi mobile (Bearer token)
+      description: |
+        Login tanpa sesi. Pesan gagal, `sisa_percobaan`, dan batas **5 kali gagal per menit per No. HP + IP** sama dengan
+        `POST /nasabah/login` dan dihitung bersama. `device_name` tampil di riwayat login.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [no_hp, password, device_name]
+              properties:
+                no_hp: { type: string, maxLength: 30, description: 'No. HP login; `08…`, `62…`, atau `+62…`.', example: '081234567890' }
+                password: { type: string, maxLength: 255, format: password, example: Provita2026 }
+                device_name: { type: string, maxLength: 100, description: Nama perangkat untuk riwayat login., example: Samsung A15 }
+      responses:
+        '201':
+          description: Token dibuat. Simpan di Keystore/Keychain; token tidak bisa ditampilkan ulang.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/TokenNasabah' }
+        '422':
+          description: No. HP atau password salah (pesan selalu sama), atau isian tidak lengkap (tanpa `sisa_percobaan`).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PercobaanGagal' }
+              example:
+                message: No. HP atau password salah.
+                errors: { no_hp: [No. HP atau password salah.] }
+                sisa_percobaan: 3
+        '429':
+          description: Terlalu banyak percobaan gagal.
+          headers:
+            Retry-After: { $ref: '#/components/headers/RetryAfter' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TerlaluBanyak' }
+              example: { message: Terlalu banyak percobaan login. Coba lagi dalam 1 menit., retry_after: 45 }
+    delete:
+      tags: [Autentikasi]
+      operationId: cabutToken
+      summary: Cabut token yang dipakai
+      description: Logout aplikasi mobile. Token di perangkat lain tidak terpengaruh.
+      security:
+        - tokenNasabah: []
+      responses:
+        '204': { description: Token dicabut. }
+        '400':
+          description: Login lewat sesi web, bukan token. Gunakan `POST /nasabah/logout`.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Pesan' }
+              example: { message: Permintaan ini tidak memakai token. Gunakan logout. }
+        '401': { $ref: '#/components/responses/BelumLogin' }
+        '429': { $ref: '#/components/responses/TerlaluBanyak' }
+
   /nasabah/logout:
     post:
       tags: [Autentikasi]
       operationId: logout
       summary: Keluar
-      description: Mengakhiri sesi dan membuat ulang token CSRF.
+      description: Mengakhiri sesi dan membuat ulang token CSRF. Dengan Bearer token, mencabut token tersebut.
       responses:
         '204': { description: Sesi berakhir. }
         '401': { $ref: '#/components/responses/BelumLogin' }
@@ -292,7 +369,7 @@ paths:
       operationId: gantiPassword
       summary: Ganti password
       description: |
-        Ganti password dari menu profil. Sukses: **sesi di perangkat lain dikeluarkan** (sesi ini tetap).
+        Ganti password dari menu profil. Sukses: **sesi web dan token di perangkat lain dikeluarkan** (sesi/token ini tetap).
         Maksimal 10 permintaan per menit.
 
         Aturan `password`: minimal 8 karakter; mengandung huruf **dan** angka; tidak sama dengan password lama;
@@ -514,7 +591,7 @@ paths:
       summary: Mutasi rekening + ringkasan periode
       description: |
         Transaksi rekening (terbaru dulu) dalam periode, dipaginasi. **Ringkasan dihitung untuk seluruh periode**,
-        tidak terpengaruh filter `jenis` maupun paginasi. `saldo_awal` = saldo setelah transaksi terakhir sebelum `dari`,
+        tidak terpengaruh filter `jenis`, `kategori`, `q`, maupun paginasi. `saldo_awal` = saldo setelah transaksi terakhir sebelum `dari`,
         atau saldo awal rekening (termasuk saldo migrasi sistem lama) bila belum ada transaksi.
       parameters:
         - $ref: '#/components/parameters/IdRekening'
@@ -524,6 +601,14 @@ paths:
           in: query
           description: Tanpa parameter = semua.
           schema: { type: string, enum: [masuk, keluar] }
+        - name: kategori
+          in: query
+          description: Tanpa parameter = semua.
+          schema: { type: string, enum: [setoran_tunai, penarikan_tunai, biaya_admin, bunga, pindah_buku, penutupan, koreksi] }
+        - name: q
+          in: query
+          description: Cari di keterangan atau nomor referensi (bagian kata, huruf besar/kecil bebas; `%` dan `_` dicari apa adanya).
+          schema: { type: string, maxLength: 100, example: setoran }
         - name: page
           in: query
           schema: { type: integer, minimum: 1, default: 1 }
@@ -547,6 +632,38 @@ paths:
         '401': { $ref: '#/components/responses/BelumLogin' }
         '404': { $ref: '#/components/responses/TidakDitemukan' }
         '422': { $ref: '#/components/responses/RentangTidakValid' }
+        '429': { $ref: '#/components/responses/TerlaluBanyak' }
+
+  /nasabah/mutasi/terakhir:
+    get:
+      tags: [Rekening]
+      operationId: mutasiTerakhir
+      summary: Transaksi terakhir dari semua rekening
+      description: Transaksi terbaru lintas rekening milik nasabah (terbaru dulu), tanpa batas periode.
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 20, default: 5 }
+      responses:
+        '200':
+          description: Transaksi terakhir.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    maxItems: 20
+                    items: { $ref: '#/components/schemas/TransaksiTerakhir' }
+        '401': { $ref: '#/components/responses/BelumLogin' }
+        '422':
+          description: '`limit` di luar 1–20.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ValidasiError' }
+              example: { message: Maksimal 20 transaksi., errors: { limit: [Maksimal 20 transaksi.] } }
         '429': { $ref: '#/components/responses/TerlaluBanyak' }
 
   /nasabah/rekening/{id}/mutasi.pdf:
@@ -592,6 +709,11 @@ components:
       name: X-XSRF-TOKEN
       description: Nilai cookie `XSRF-TOKEN` (URL-decoded). Diisi otomatis oleh halaman ini dan oleh axios.
 
+    tokenNasabah:
+      type: http
+      scheme: bearer
+      description: Token dari `POST /nasabah/token` (aplikasi mobile).
+
   headers:
     RetryAfter:
       description: Detik sampai boleh mencoba lagi.
@@ -617,13 +739,13 @@ components:
 
   responses:
     BelumLogin:
-      description: Belum login, sesi habis, akun/nasabah dinonaktifkan, atau password diganti/direset dari tempat lain.
+      description: Belum login, sesi habis, token kedaluwarsa/dicabut, akun/nasabah dinonaktifkan, atau password diganti/direset dari tempat lain.
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Pesan' }
           example: { message: Unauthenticated. }
     SesiTidakTersedia:
-      description: Sesi/CSRF tidak tersedia (origin tidak stateful) atau token CSRF kedaluwarsa. Ambil ulang `/sanctum/csrf-cookie` lalu ulangi.
+      description: Sesi/CSRF tidak tersedia (origin tidak stateful, dan bukan aktivasi mobile dengan `identitas`/`aktivasi_token`) atau token CSRF kedaluwarsa. Ambil ulang `/sanctum/csrf-cookie` lalu ulangi.
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Pesan' }
@@ -714,6 +836,7 @@ components:
         jenis_nasabah: { type: string, enum: [siswa, guru, karyawan, lembaga] }
         wajib_wali: { type: boolean, description: True untuk siswa; data wali wajib di langkah 2. }
         berlaku_sampai: { type: string, format: date-time, description: Batas waktu mengirim langkah 2., example: '2026-11-12T09:15:00+07:00' }
+        aktivasi_token: { type: string, description: Hanya pada permintaan tanpa sesi (aplikasi mobile). Kirim kembali di langkah 2; sekali pakai. }
 
     AktivasiInput:
       description: Semua field `ProfilInput` ditambah No. HP, password, dan persetujuan.
@@ -726,7 +849,16 @@ components:
             no_hp_confirmation: { type: string, description: Ulangi No. HP., example: '081311112222' }
             password: { type: string, format: password, minLength: 8, maxLength: 255, example: Ayu2026ok }
             password_confirmation: { type: string, format: password, example: Ayu2026ok }
+            aktivasi_token: { type: string, description: Dari langkah 1; wajib pada permintaan tanpa sesi (aplikasi mobile). }
             persetujuan: { type: boolean, const: true, description: Persetujuan penggunaan data (wajib dicentang). }
+
+    TokenNasabah:
+      type: object
+      required: [token, kedaluwarsa, nasabah]
+      properties:
+        token: { type: string, description: 'Dikirim sebagai `Authorization: Bearer <token>`.', example: 12|Xk3mD0contohTokenAcak }
+        kedaluwarsa: { type: string, format: date-time, example: '2027-01-16T08:00:00+07:00' }
+        nasabah: { $ref: '#/components/schemas/Me' }
 
     Me:
       type: object
@@ -804,12 +936,13 @@ components:
 
     Rekening:
       type: object
-      required: [id, no_rekening, produk, nama_produk, saldo, status, tanggal_buka, suku_bunga, jatuh_tempo, jangka_bulan, setoran_rutin]
+      required: [id, no_rekening, produk, nama_produk, utama, saldo, status, tanggal_buka, suku_bunga, jatuh_tempo, jangka_bulan, setoran_rutin]
       properties:
         id: { type: string, format: uuid }
         no_rekening: { type: string, example: '25041' }
         produk: { type: string, enum: [reguler, berjangka, deposito], description: Dari kode jenis rekening (`config/ib.php`). Saat ini semua `reguler`. }
         nama_produk: { type: string, example: Tabungan Pelajar }
+        utama: { type: boolean, description: True untuk jenis rekening utama (kode `tabungan`)., example: true }
         saldo: { $ref: '#/components/schemas/Nominal' }
         status: { type: string, enum: [aktif, jatuh_tempo, ditutup], description: '`jatuh_tempo` belum dipakai.' }
         tanggal_buka: { type: [string, 'null'], format: date, example: '2026-03-11' }
@@ -838,6 +971,14 @@ components:
         saldo_setelah: { $ref: '#/components/schemas/Nominal' }
         petugas: { type: [string, 'null'], description: Nama petugas; "Sistem" bila dibuat scheduler/console., example: Dewi Lestari }
         loket: { type: 'null', description: Belum ada data. }
+
+    TransaksiTerakhir:
+      allOf:
+        - $ref: '#/components/schemas/Transaksi'
+        - type: object
+          required: [rekening_id]
+          properties:
+            rekening_id: { type: string, format: uuid, description: Rekening asal transaksi. }
 
     MetaMutasi:
       type: object

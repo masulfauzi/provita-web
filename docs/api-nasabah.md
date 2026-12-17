@@ -1,12 +1,14 @@
 # API Internet Banking Nasabah
 
-API **hanya baca** untuk frontend `provita-ib` (Vue 3) di `ib.<domain>`. Nasabah **mengaktivasi akun sendiri** (NISN/No. nasabah + nomor rekening, lalu mengisi data pribadi, No. HP, dan password), kemudian **login dengan No. HP** untuk melihat saldo, mutasi, dan mengunduh rekening koran PDF.
+API **hanya baca** untuk frontend `provita-ib` (Vue 3) di `ib.<domain>` dan aplikasi mobile. Nasabah **mengaktivasi akun sendiri** (NISN/No. nasabah + nomor rekening, lalu mengisi data pribadi, No. HP, dan password), kemudian **login dengan No. HP** untuk melihat saldo, mutasi, dan mengunduh rekening koran PDF.
 
-> **Frontend, mulai dari [Perubahan untuk frontend](#perubahan-untuk-frontend-v2) dan [Panduan layar](#panduan-layar-frontend).**
+> **Aplikasi mobile, mulai dari [Aplikasi mobile](#aplikasi-mobile-bearer-token).**
+>
+> **Frontend web, mulai dari [Perubahan untuk frontend](#perubahan-untuk-frontend-v2) dan [Panduan layar](#panduan-layar-frontend).**
 
 - **Swagger / OpenAPI:** halaman publik **`/docs/api`** (Swagger UI, bisa *Try it out*), spesifikasi di [`docs/openapi/nasabah.yaml`](openapi/nasabah.yaml) (juga di `/docs/api/openapi.yaml`). Test `tests/Feature/OpenApiTest.php` menjaga spesifikasi tetap sinkron dengan route & respons.
 - **Base URL:** `https://api.<domain>/api/v1`
-- **Autentikasi:** Laravel Sanctum mode SPA (cookie sesi + CSRF), guard `nasabah`, terpisah dari login petugas.
+- **Autentikasi:** web memakai Laravel Sanctum mode SPA (cookie sesi + CSRF); aplikasi mobile memakai Bearer token. Keduanya guard `nasabah`, terpisah dari login petugas.
 - **Nominal:** selalu string desimal 2 digit (`"1250000.00"`), tidak pernah float.
 - **ID:** UUID.
 - **Waktu:** ISO 8601 dengan zona `+07:00`.
@@ -20,9 +22,10 @@ API **hanya baca** untuk frontend `provita-ib` (Vue 3) di `ib.<domain>`. Nasabah
 | `IB_SESSION_DOMAIN` | `.bankprovita.sch.id` | (kosong) | Domain induk agar cookie `XSRF-TOKEN` terbaca dari `ib.` |
 | `IB_SESSION_COOKIE` | `provita_ib_session` | sama | Nama cookie sesi nasabah, berbeda dengan sesi panel |
 | `IB_SESSION_LIFETIME` | `15` | `15` | Menit; frontend auto-logout setelah 10 menit diam |
+| `IB_TOKEN_HARI` | `30` | `30` | Hari; masa berlaku Bearer token aplikasi mobile sejak login |
 | `SESSION_SECURE_COOKIE` | `true` | `false` | Cookie hanya lewat HTTPS |
 
-Agar *Try it out* di `/docs/api` bisa aktivasi/login, host API juga dicantumkan di `SANCTUM_STATEFUL_DOMAINS` (mis. `ib.<domain>,api.<domain>`). Permintaan dari origin yang tidak terdaftar tidak mendapat sesi: aktivasi & login dijawab `419`, endpoint lain `401`.
+Agar *Try it out* di `/docs/api` bisa aktivasi/login, host API juga dicantumkan di `SANCTUM_STATEFUL_DOMAINS` (mis. `ib.<domain>,api.<domain>`). Permintaan dari origin yang tidak terdaftar tidak mendapat sesi: login web dijawab `419`, aktivasi hanya bisa lewat `aktivasi_token`, dan endpoint lain `401` kecuali membawa Bearer token.
 
 Sesi nasabah memakai cookie sendiri (`GunakanSesiNasabah`), sehingga:
 - logout Internet Banking tidak mengeluarkan petugas dari panel;
@@ -43,6 +46,38 @@ VITE_USE_MOCK=false
 - `Accept: application/json`
 - `X-Requested-With: XMLHttpRequest`
 - `X-XSRF-TOKEN` (otomatis dari cookie `XSRF-TOKEN`; axios `withCredentials` + `withXSRFToken`)
+
+## Aplikasi mobile (Bearer token)
+
+Tidak memakai cookie, CSRF, maupun header `Origin`. Semua permintaan mengirim `Accept: application/json`, **termasuk unduhan PDF**; tanpa header itu error validasi dijawab `302` ke halaman web, bukan JSON.
+
+```
+POST /nasabah/aktivasi/cek   { identitas, no_rekening }                → data.aktivasi_token
+POST /nasabah/aktivasi       { aktivasi_token, ...data pribadi }       → 201
+POST /nasabah/token          { no_hp, password, device_name }          → 201 data.token
+GET  /nasabah/me             Authorization: Bearer <token>
+```
+
+**Login** — `POST /nasabah/token` `{ "no_hp": "081234567890", "password": "Provita2026", "device_name": "Samsung A15" }`
+
+```json
+{ "data": { "token": "12|Xk3m…", "kedaluwarsa": "2027-01-16T08:00:00+07:00", "nasabah": { "…": "sama dengan Me" } } }
+```
+
+- `device_name` (wajib, maks. 100) tampil di riwayat login.
+- Gagal `422` dan `429` sama persis dengan [Login](#login); batas 5 kali gagal dihitung **bersama** login web.
+- Token berlaku 30 hari sejak login (`IB_TOKEN_HARI`), tidak diperpanjang otomatis.
+
+**Logout** — `DELETE /nasabah/token` → `204`, hanya token itu yang dicabut. `POST /nasabah/logout` dengan Bearer token berefek sama. Dari sesi web, `DELETE /nasabah/token` dijawab `400`.
+
+**Token menjadi `401`** bila kedaluwarsa, dicabut, akun/nasabah dinonaktifkan, akun direset teller, atau password diganti dari perangkat lain. Ganti password lewat token mempertahankan token itu dan mencabut token lain serta semua sesi web; ganti password dari web mencabut semua token.
+
+**Aktivasi tanpa sesi** — `aktivasi/cek` menambahkan `aktivasi_token` di `data`. Kirim kembali di `POST /nasabah/aktivasi` bersama field langkah 2 yang biasa.
+- Berlaku 15 menit dan sekali pakai; validasi gagal (`422`) tidak menghanguskannya.
+- Salah, kedaluwarsa, atau sudah dipakai → `403 VERIFIKASI_DIPERLUKAN`. Field `aktivasi_token` tidak dikirim sama sekali → `419`.
+- Sesi web tidak pernah mendapat `aktivasi_token`, dan field itu diabaikan pada permintaan dengan sesi.
+
+**Pemisahan token:** token nasabah ditolak di semua route `auth:sanctum` (API petugas), dan token petugas (`POST /auth/token`) ditolak di `/nasabah/*`.
 
 ## Perubahan untuk frontend (v2)
 
@@ -118,6 +153,11 @@ Sebelum memanggil endpoint `POST` pertama, panggil `GET /sanctum/csrf-cookie`. B
 | 12 | `GET /nasabah/rekening/{id}` | Detail rekening | login |
 | 13 | `GET /nasabah/rekening/{id}/mutasi` | Mutasi + ringkasan periode | login |
 | 14 | `GET /nasabah/rekening/{id}/mutasi.pdf` | PDF rekening koran | login |
+| 15 | `GET /nasabah/mutasi/terakhir` | Transaksi terakhir semua rekening | login |
+| 16 | `POST /nasabah/token` | Login aplikasi mobile | publik |
+| 17 | `DELETE /nasabah/token` | Cabut token yang dipakai (`204`) | token |
+
+"Login" berarti sesi web **atau** Bearer token.
 
 ### Aktivasi
 
@@ -146,7 +186,7 @@ Sebelum memanggil endpoint `POST` pertama, panggil `GET /sanctum/csrf-cookie`. B
 - **`409`:** `{ "message": "Akun sudah diaktivasi. …", "kode": "SUDAH_AKTIVASI" }`.
 - **Batas:** 5 gagal per menit per identitas + IP → `429` + `Retry-After`.
 
-**Langkah 2** — `POST /nasabah/aktivasi` (dalam sesi/cookie yang sama, maks. 15 menit setelah langkah 1)
+**Langkah 2** — `POST /nasabah/aktivasi` (dalam sesi/cookie yang sama, atau dengan `aktivasi_token` untuk [aplikasi mobile](#aplikasi-mobile-bearer-token); maks. 15 menit setelah langkah 1)
 
 ```json
 {
@@ -208,7 +248,7 @@ Sebelum memanggil endpoint `POST` pertama, panggil `GET /sanctum/csrf-cookie`. B
   - tidak sama dengan NIS, NISN, nomor nasabah, nomor rekening, maupun No. HP ("Password tidak boleh sama dengan NIS/NISN, No. HP, atau nomor rekening.").
 - **`password_confirmation`:** harus sama, selain itu "Konfirmasi password tidak sama.".
 
-Berhasil: `200 { "message": "Password berhasil diganti." }`. **Sesi di perangkat lain dikeluarkan** (`401`), sedangkan sesi ini tetap. Batas 10 permintaan per menit.
+Berhasil: `200 { "message": "Password berhasil diganti." }`. **Sesi dan token di perangkat lain dikeluarkan** (`401`), sedangkan sesi/token ini tetap. Batas 10 permintaan per menit.
 
 ### Ganti No. HP
 
@@ -242,13 +282,14 @@ Setelah berhasil:
 
 ```json
 { "data": [{
-  "id": "uuid", "no_rekening": "25041", "produk": "reguler", "nama_produk": "Tabungan Pelajar",
+  "id": "uuid", "no_rekening": "25041", "produk": "reguler", "nama_produk": "Tabungan Pelajar", "utama": true,
   "saldo": "455286.00", "status": "aktif", "tanggal_buka": "2026-03-11", "suku_bunga": null,
   "jatuh_tempo": null, "jangka_bulan": null, "setoran_rutin": null
 }], "meta": { "saldo_per": "2026-11-11T18:41:00+07:00" } }
 ```
 
 - **`produk`:** dipetakan dari kode jenis rekening di `config/ib.php` (`produk`). Saat ini semua jenis berproduk `reguler`.
+- **`utama`:** `true` untuk jenis rekening utama (kode `tabungan`).
 - **`status`:** `aktif` atau `ditutup`. `jatuh_tempo` belum dipakai karena belum ada tabungan berjangka.
 - **`suku_bunga`:** dari pengaturan *suku bunga tabungan per tahun* bila > 0, selain itu `null`.
 - **Kepemilikan:** rekening yang tidak ada **atau** milik nasabah lain → `404` (bukan 403).
@@ -258,6 +299,8 @@ Setelah berhasil:
 Query:
 - `dari`, `sampai` (`Y-m-d`; default 3 bulan terakhir s.d. hari ini);
 - `jenis` (`masuk`/`keluar`);
+- `kategori` (salah satu kategori di tabel bawah);
+- `q` (maks. 100 karakter): cari di keterangan atau nomor referensi; `%` dan `_` dicari apa adanya;
 - `page`;
 - `per_page` (default 25, maks. 100).
 
@@ -292,8 +335,12 @@ Validasi tanggal (`422` di `dari`):
   | koreksi | `koreksi` |
 - **`petugas`:** `"Sistem"` untuk transaksi tanpa petugas (scheduler/console).
 - **`ringkasan`:**
-  - dihitung di database untuk seluruh periode, tidak terpengaruh `jenis` maupun paginasi;
+  - dihitung di database untuk seluruh periode, tidak terpengaruh `jenis`, `kategori`, `q`, maupun paginasi;
   - `saldo_awal` = saldo setelah transaksi terakhir sebelum `dari`, atau saldo awal rekening (termasuk saldo migrasi sistem lama).
+
+### Transaksi terakhir
+
+`GET /nasabah/mutasi/terakhir?limit=5` (default 5, maks. 20): transaksi terbaru dari semua rekening milik nasabah, tanpa batas periode. Tiap baris sama dengan mutasi ditambah `rekening_id`.
 
 ### PDF rekening koran
 
@@ -310,7 +357,8 @@ Validasi tanggal (`422` di `dari`):
 
 | Status | Arti |
 | --- | --- |
-| `401` | Belum login, sesi habis, akun/nasabah dinonaktifkan, akun direset teller, atau password diganti dari perangkat lain → ke halaman Login |
+| `400` | `DELETE /nasabah/token` dari sesi web |
+| `401` | Belum login, sesi habis, token kedaluwarsa/dicabut, akun/nasabah dinonaktifkan, akun direset teller, atau password diganti dari perangkat lain → ke halaman Login |
 | `403` `VERIFIKASI_DIPERLUKAN` | Aktivasi langkah 2 tanpa/lewat 15 menit dari langkah 1 → kembali ke langkah 1 |
 | `404` | Data tidak ada / bukan milik nasabah |
 | `409` `SUDAH_AKTIVASI` | Nasabah sudah punya akun → ke halaman Login |
@@ -320,8 +368,10 @@ Validasi tanggal (`422` di `dari`):
 
 ## Keamanan
 
-- **Middleware:** `aktivasi/cek`, `aktivasi`, dan `login` melewati `ib.sesi` (wajib sesi, selain itu `419`); semua route `api/v1/nasabah/*` lain melewati `auth.nasabah` dan `throttle:ib` (60 per menit per akun). Ini dijaga oleh test *route inventory*.
+- **Middleware:** `aktivasi/cek`, `aktivasi`, dan `login` melewati `ib.sesi` (wajib sesi, selain itu `419`; pengecualian hanya aktivasi mobile); `POST token` publik tanpa sesi; semua route `api/v1/nasabah/*` lain melewati `auth.nasabah` dan `throttle:ib` (60 per menit per akun). Ini dijaga oleh test *route inventory*.
 - **Aktivasi:** pesan gagal sama untuk semua penyebab, dibatasi 5 per menit; respons cek hanya berisi nama/kelas. Siapa pun yang tahu NISN **dan** nomor rekening bisa mengaktivasi akun yang belum aktif, jadi sosialisasikan agar nasabah segera aktivasi. Bila terlanjur diaktivasi orang lain, teller mereset akun.
+- **CSRF:** aktivasi tanpa sesi tidak membaca cookie apa pun dan hasilnya hanya ada di body respons, jadi situs lain tidak bisa menumpang sesi nasabah. Permintaan dari origin frontend tetap wajib token CSRF, termasuk bila membawa Bearer token.
+- **Token:** disimpan sebagai hash SHA-256 di `personal_access_tokens` dengan ability `nasabah`; pemiliknya diperiksa setiap permintaan. Batas `ib*` dihitung per akun, sama untuk sesi dan token.
 - **Header respons API:** `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, dan HSTS bila HTTPS.
 - **Activity log `nasabah`:** aktivasi, login, logout, ganti password, ganti No. HP, simpan profil, reset akun oleh petugas, dan unduh PDF. Password tidak pernah dicatat.
 - **Data pribadi:** API hanya mengumpulkan data di tabel Profil. NIK maupun foto dokumen tidak diminta.
@@ -329,7 +379,8 @@ Validasi tanggal (`422` di `dari`):
 ## Akun nasabah
 
 - **Aktivasi oleh nasabah sendiri;** teller tidak membuat akun maupun password. Halaman detail nasabah di panel menampilkan status IB: *Belum aktivasi* (dengan identitas yang dipakai aktivasi: NISN atau No. nasabah) atau *Aktif* (No. HP login, tanggal aktivasi, login terakhir).
-- **Reset akun IB** (permission `nasabah.reset_password_ib`, teller & bendahara) untuk nasabah yang lupa password atau ganti nomor: akun dihapus, semua sesinya langsung berakhir, lalu nasabah aktivasi ulang dan membuat No. HP & password baru.
+- **Reset akun IB** (permission `nasabah.reset_password_ib`, teller & bendahara) untuk nasabah yang lupa password atau ganti nomor: akun dihapus, semua sesi dan tokennya langsung berakhir, lalu nasabah aktivasi ulang dan membuat No. HP & password baru.
+- **Token kedaluwarsa:** `php artisan sanctum:prune-expired --hours=24` dijadwalkan setiap hari 03:30.
 - **Riwayat login:** `php artisan ib:bersihkan-login` menyimpan 50 entri terakhir per akun. Dijadwalkan setiap Minggu 03:00.
 
 ## Menjalankan bersama `provita-ib` secara lokal

@@ -46,7 +46,7 @@ it('spesifikasi berformat OpenAPI 3.1 yang valid', function () {
 
     expect($spec['openapi'])->toBe('3.1.0')
         ->and($spec['info']['title'])->toBe('API Internet Banking Bank Provita')
-        ->and($spec['paths'])->toHaveCount(13);
+        ->and($spec['paths'])->toHaveCount(15);
 
     // Semua $ref menunjuk komponen yang ada.
     preg_match_all("/\\\$ref: '#\\/components\\/(\\w+)\\/(\\w+)'/", file_get_contents(base_path('docs/openapi/nasabah.yaml')), $ref, PREG_SET_ORDER);
@@ -68,7 +68,7 @@ it('setiap route Internet Banking terdokumentasi dan sebaliknya', function () {
         ->map(fn ($item) => preg_replace('#^(\w+) #', '$1 /', $item))
         ->sort()->values()->all();
 
-    expect($dokumentasi)->toBe($route)->toHaveCount(14);
+    expect($dokumentasi)->toBe($route)->toHaveCount(17);
 });
 
 it('field wajib di skema sama dengan respons API sungguhan', function () {
@@ -106,6 +106,17 @@ it('field wajib di skema sama dengan respons API sungguhan', function () {
         ->and($kunci($mutasi['data'][0]))->toBe(fieldWajib($spec, ['$ref' => '#/components/schemas/Transaksi']))
         ->and($kunci($mutasi['meta']))->toBe(fieldWajib($spec, ['$ref' => '#/components/schemas/MetaMutasi']))
         ->and($kunci($mutasi['ringkasan']))->toBe(fieldWajib($spec, ['$ref' => '#/components/schemas/RingkasanMutasi']));
+
+    $terakhir = sebagaiNasabah($akun)->getJson('/api/v1/nasabah/mutasi/terakhir')->assertOk()->json('data.0');
+    expect($kunci($terakhir))->toBe(fieldWajib($spec, ['$ref' => '#/components/schemas/TransaksiTerakhir']));
+
+    // Aplikasi mobile tanpa sesi.
+    $cekMobile = denganToken(null)->postJson('/api/v1/nasabah/aktivasi/cek', ['identitas' => $belumAktif->nisn, 'no_rekening' => $rekeningBaru->nomor])->assertOk()->json('data');
+    expect($kunci($cekMobile))->toBe(collect(array_keys($spec['components']['schemas']['HasilCekAktivasi']['properties']))->sort()->values()->all());
+
+    $token = denganToken(null)->postJson('/api/v1/nasabah/token', ['no_hp' => $akun->no_hp, 'password' => 'Provita2026', 'device_name' => 'HP'])->assertCreated()->json('data');
+    expect($kunci($token))->toBe(fieldWajib($spec, ['$ref' => '#/components/schemas/TokenNasabah']))
+        ->and($kunci($token['nasabah']))->toBe(fieldWajib($spec, ['$ref' => '#/components/schemas/Me']));
 
     // Nominal string 2 desimal sesuai pola di skema.
     $pola = '/'.$spec['components']['schemas']['Nominal']['pattern'].'/';
