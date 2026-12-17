@@ -59,7 +59,10 @@ it('semua route nasabah kecuali aktivasi & login memakai auth.nasabah dan thrott
     foreach ($route as $r) {
         $middleware = $r->gatherMiddleware();
 
-        if (in_array($r->uri(), $publik, true)) {
+        if ($r->uri() === 'api/v1/nasabah/token' && in_array('POST', $r->methods(), true)) {
+            // Login aplikasi mobile: publik dan tanpa sesi (batas gagal di controller).
+            expect($middleware)->not->toContain('auth.nasabah', 'ib.sesi');
+        } elseif (in_array($r->uri(), $publik, true)) {
             expect($middleware)->toContain('ib.sesi')->not->toContain('auth.nasabah');
         } else {
             expect($middleware)->toContain('auth.nasabah', 'throttle:ib');

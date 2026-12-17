@@ -22,6 +22,11 @@ return [
         'lifetime' => (int) env('IB_SESSION_LIFETIME', 15),
     ],
 
+    // Bearer token aplikasi mobile: masa berlaku sejak login (hari).
+    'token' => [
+        'hari_berlaku' => (int) env('IB_TOKEN_HARI', 30),
+    ],
+
     // Kode jenis rekening => produk di IB (reguler | berjangka | deposito). Kode yang tidak
     // tercantum dianggap reguler.
     'produk' => [

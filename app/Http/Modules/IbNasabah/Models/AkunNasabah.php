@@ -10,6 +10,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Support\Carbon;
+use Laravel\Sanctum\HasApiTokens;
+use Laravel\Sanctum\PersonalAccessToken;
 
 /**
  * Akun login Internet Banking nasabah (guard `nasabah`). Satu nasabah satu akun, dibuat sendiri
@@ -24,7 +26,7 @@ use Illuminate\Support\Carbon;
 class AkunNasabah extends Authenticatable
 {
     /** @use HasFactory<AkunNasabahFactory> */
-    use HasFactory, HasUuids;
+    use HasApiTokens, HasFactory, HasUuids;
 
     protected $table = 'akun_nasabah';
 
@@ -83,6 +85,16 @@ class AkunNasabah extends Authenticatable
     public function bisaLogin(): bool
     {
         return $this->is_active && (bool) $this->nasabah?->is_active;
+    }
+
+    /**
+     * Bearer token yang dipakai request ini; null bila login lewat sesi cookie.
+     */
+    public function tokenAktif(): ?PersonalAccessToken
+    {
+        $token = $this->currentAccessToken();
+
+        return $token instanceof PersonalAccessToken ? $token : null;
     }
 
     /**

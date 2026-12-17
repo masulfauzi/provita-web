@@ -9,7 +9,8 @@ use Illuminate\Support\Facades\Auth;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
- * Hanya nasabah yang login lewat guard `nasabah`. Login petugas (guard web) tidak berlaku.
+ * Hanya nasabah yang login lewat guard `nasabah`: sesi cookie (provita-ib) atau Bearer token
+ * (aplikasi mobile, sudah diperiksa KenaliTokenNasabah). Login maupun token petugas tidak berlaku.
  * Sesi ditolak (401) bila akun/nasabah dinonaktifkan atau versi sesi berubah (password direset
  * petugas atau diganti dari perangkat lain).
  */
@@ -19,14 +20,20 @@ class AutentikasiNasabah
 
     public function handle(Request $request, Closure $next): Response
     {
-        // Tanpa sesi (request bukan dari origin stateful Sanctum, mis. curl) tidak mungkin login.
-        if (! $request->hasSession()) {
-            return response()->json(['message' => 'Unauthenticated.'], 401);
-        }
-
         $guard = Auth::guard('nasabah');
         /** @var AkunNasabah|null $akun */
         $akun = $guard->user();
+
+        if ($akun?->tokenAktif()) {
+            Auth::shouldUse('nasabah');
+
+            return $next($request);
+        }
+
+        // Tanpa token dan tanpa sesi (mis. curl tanpa Origin) tidak mungkin login.
+        if (! $request->hasSession()) {
+            return response()->json(['message' => 'Unauthenticated.'], 401);
+        }
 
         if (! $akun || ! $akun->bisaLogin() || (int) $request->session()->get(self::KUNCI_VERSI, -1) !== (int) $akun->versi_sesi) {
             if ($akun) {

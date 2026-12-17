@@ -86,6 +86,31 @@ function dariIb()
 }
 
 /**
+ * Permintaan aplikasi mobile: Bearer token saja, tanpa Origin, cookie, atau sesi. Guard dikosongkan
+ * karena test client memakai aplikasi yang sama antar-request; tanpa ini akun request sebelumnya
+ * masih tersimpan di guard dan token tidak sungguh-sungguh diperiksa.
+ */
+function denganToken(?string $token)
+{
+    app('auth')->forgetGuards();
+    app('auth')->shouldUse('web');
+    test()->flushHeaders()->flushSession();
+
+    return $token === null ? test() : test()->withToken($token);
+}
+
+/**
+ * Login aplikasi mobile sungguhan lewat POST /nasabah/token.
+ */
+function tokenNasabah(AkunNasabah $akun, string $password = 'Provita2026', string $perangkat = 'Samsung A15'): string
+{
+    return denganToken(null)
+        ->postJson('/api/v1/nasabah/token', ['no_hp' => $akun->no_hp, 'password' => $password, 'device_name' => $perangkat])
+        ->assertCreated()
+        ->json('data.token');
+}
+
+/**
  * Isian data pribadi IB yang valid (PUT /nasabah/profil, POST /nasabah/aktivasi).
  */
 function profilValid(array $ubah = []): array

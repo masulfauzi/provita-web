@@ -49,6 +49,12 @@ return [
             'driver' => 'session',
             'provider' => 'akun_nasabah',
         ],
+
+        // Token API petugas (auth:sanctum). Provider membatasi pemilik token: token nasabah ditolak.
+        'sanctum' => [
+            'driver' => 'sanctum',
+            'provider' => 'users',
+        ],
     ],
 
     /*

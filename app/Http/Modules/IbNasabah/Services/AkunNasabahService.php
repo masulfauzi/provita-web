@@ -143,7 +143,29 @@ class AkunNasabahService
     }
 
     /**
-     * Reset oleh petugas: akun dihapus (semua sesi otomatis tidak berlaku), nasabah harus
+     * Ganti password: semua sesi web lama dan semua token aplikasi dicabut, kecuali token yang
+     * dipakai request ini. Sesi web yang sedang dipakai diperbarui oleh controller.
+     */
+    public function gantiPassword(AkunNasabah $akun, string $password): void
+    {
+        DB::transaction(function () use ($akun, $password) {
+            // Kunci baris akun agar tidak bersamaan dengan penerbitan token (TokenNasabahService).
+            $versi = (int) AkunNasabah::query()->whereKey($akun->id)->lockForUpdate()->value('versi_sesi');
+
+            $akun->forceFill([
+                'password' => $password,
+                'password_diganti_at' => now(),
+                'versi_sesi' => $versi + 1,
+            ])->save();
+
+            $akun->tokens()
+                ->when($akun->tokenAktif(), fn ($q, $token) => $q->whereKeyNot($token->getKey()))
+                ->delete();
+        });
+    }
+
+    /**
+     * Reset oleh petugas: akun dihapus (semua sesi dan token otomatis tidak berlaku), nasabah harus
      * aktivasi ulang. False bila nasabah belum punya akun.
      */
     public function resetAkun(Nasabah $nasabah, User $petugas): bool
@@ -155,6 +177,7 @@ class AkunNasabahService
                 return false;
             }
 
+            $akun->tokens()->delete();
             $akun->delete();
 
             activity('nasabah')->performedOn($nasabah)->causedBy($petugas)->event('reset_akun_ib')
@@ -181,14 +204,17 @@ class AkunNasabahService
         ]));
     }
 
-    public function catatLogin(AkunNasabah $akun, Request $request, bool $berhasil): void
+    /**
+     * @param  string|null  $perangkat  nama perangkat dari aplikasi mobile; null = dari user agent
+     */
+    public function catatLogin(AkunNasabah $akun, Request $request, bool $berhasil, ?string $perangkat = null): void
     {
         LoginNasabah::create([
             'akun_nasabah_id' => $akun->id,
             'waktu' => now(),
             'ip' => $request->ip(),
             'user_agent' => mb_substr((string) $request->userAgent(), 0, 1000),
-            'perangkat' => $this->perangkat($request->userAgent()),
+            'perangkat' => $perangkat ?? $this->perangkat($request->userAgent()),
             'berhasil' => $berhasil,
         ]);
     }

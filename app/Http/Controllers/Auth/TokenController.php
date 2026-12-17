@@ -9,7 +9,7 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 
 /**
- * Token Sanctum untuk aplikasi nasabah (mobile). Belum dipakai panel web.
+ * Token Sanctum petugas (tabel users). Aplikasi nasabah memakai POST /nasabah/token.
  */
 class TokenController extends Controller
 {

@@ -4,6 +4,7 @@ use App\Http\Middleware\AutentikasiNasabah;
 use App\Http\Middleware\GunakanSesiNasabah;
 use App\Http\Middleware\HandleInertiaRequests;
 use App\Http\Middleware\HeaderKeamanan;
+use App\Http\Middleware\KenaliTokenNasabah;
 use App\Http\Middleware\PastikanPerangkatTerdaftar;
 use App\Http\Middleware\ValidasiCsrf;
 use App\Http\Middleware\WajibSesiNasabah;
@@ -12,6 +13,7 @@ use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Foundation\Http\Middleware\ValidateCsrfToken;
 use Illuminate\Http\Request;
+use Illuminate\Routing\Middleware\ThrottleRequests;
 use Inertia\Inertia;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -42,9 +44,12 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->statefulApi();
         $middleware->api(append: [HeaderKeamanan::class]);
         $middleware->alias([
-            'auth.nasabah' => AutentikasiNasabah::class,
             'ib.sesi' => WajibSesiNasabah::class,
         ]);
+
+        // Token dikenali sebelum throttle agar batas `ib*` dihitung per akun, bukan per IP.
+        $middleware->group('auth.nasabah', [KenaliTokenNasabah::class, AutentikasiNasabah::class]);
+        $middleware->prependToPriorityList(before: ThrottleRequests::class, prepend: KenaliTokenNasabah::class);
 
         $middleware->redirectGuestsTo('/login');
         $middleware->redirectUsersTo('/dashboard');

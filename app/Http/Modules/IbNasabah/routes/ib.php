@@ -14,7 +14,11 @@ Route::middleware('ib.sesi')->group(function () {
     Route::post('/login', [AuthNasabahController::class, 'login'])->name('login');
 });
 
+// Login aplikasi mobile: Bearer token, tanpa sesi.
+Route::post('/token', [AuthNasabahController::class, 'buatToken'])->name('token');
+
 Route::middleware(['auth.nasabah', 'throttle:ib'])->group(function () {
+    Route::delete('/token', [AuthNasabahController::class, 'cabutToken'])->name('token.cabut');
     Route::get('/me', [AuthNasabahController::class, 'me'])->name('me');
     Route::post('/logout', [AuthNasabahController::class, 'logout'])->name('logout');
     Route::put('/password', [PasswordNasabahController::class, 'update'])->middleware('throttle:ib-password')->name('password');
