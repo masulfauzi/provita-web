@@ -6,6 +6,7 @@ use App\Http\Modules\Rekening\Models\Rekening;
 use App\Http\Modules\Transaksi\Models\Transaksi;
 use App\Support\Money;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
@@ -63,6 +64,67 @@ class MutasiNasabahService
             ->with('user:id,name')
             ->orderByDesc('tanggal')
             ->orderByDesc('urut');
+    }
+
+    /**
+     * Saringan tambahan daftar mutasi; ringkasan periode tidak memakainya. Pencarian mengikuti yang
+     * dilihat nasabah (TransaksiNasabahResource): keterangan kosong tampil sebagai label kategori,
+     * dan tanpa nomor bukti no_referensi adalah 8 karakter awal id.
+     *
+     * @param  Builder<Transaksi>  $query
+     */
+    public function saring(Builder $query, ?string $kategori = null, ?string $cari = null): void
+    {
+        if (filled($kategori)) {
+            $query->whereIn('jenis', $this->jenisKategori($kategori));
+        }
+
+        if (blank($cari)) {
+            return;
+        }
+
+        // Karakter khusus LIKE dicari apa adanya. ESCAPE eksplisit karena SQLite tidak punya bawaan.
+        $literal = strtr($cari, ['!' => '!!', '%' => '!%', '_' => '!_']);
+        $label = collect(config('ib.label_kategori'))
+            ->filter(fn (string $label) => mb_stripos($label, $cari) !== false)
+            ->keys()
+            ->flatMap(fn (string $kategori) => $this->jenisKategori($kategori));
+
+        $query->where(fn (Builder $q) => $q
+            ->whereRaw("keterangan LIKE ? ESCAPE '!'", ["%{$literal}%"])
+            ->orWhereRaw("nomor LIKE ? ESCAPE '!'", ["%{$literal}%"])
+            // Hanya kata yang memang berbentuk referensi, agar "25" tidak mencocokkan id acak.
+            ->when(preg_match('/^[0-9a-f]{4,8}$/i', $cari) === 1, fn (Builder $q) => $q->orWhere(fn (Builder $q) => $q
+                ->whereNull('nomor')->where('id', 'like', strtolower($cari).'%')))
+            ->when($label->isNotEmpty(), fn (Builder $q) => $q->orWhere(fn (Builder $q) => $q
+                ->where(fn (Builder $q) => $q->whereNull('keterangan')->orWhere('keterangan', ''))
+                ->whereIn('jenis', $label->all()))));
+    }
+
+    /**
+     * @return list<string> nilai transaksi.jenis untuk satu kategori
+     */
+    protected function jenisKategori(string $kategori): array
+    {
+        return array_keys(config('ib.kategori'), $kategori, true);
+    }
+
+    /**
+     * Transaksi terbaru dari semua rekening nasabah.
+     *
+     * @return Collection<int, Transaksi>
+     */
+    public function terakhir(string $nasabahId, int $jumlah): Collection
+    {
+        return Transaksi::query()
+            ->whereIn('rekening_id', Rekening::query()->where('nasabah_id', $nasabahId)->select('id'))
+            ->with('user:id,name')
+            ->orderByDesc('tanggal')
+            ->orderByDesc('created_at')
+            ->orderByDesc('urut')
+            ->orderByDesc('id')
+            ->limit($jumlah)
+            ->get();
     }
 
     /**

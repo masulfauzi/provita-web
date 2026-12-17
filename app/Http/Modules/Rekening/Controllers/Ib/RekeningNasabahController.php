@@ -8,11 +8,13 @@ use App\Http\Modules\Pengaturan\Services\PengaturanService;
 use App\Http\Modules\Rekening\Models\Rekening;
 use App\Http\Modules\Rekening\Resources\RekeningNasabahResource;
 use App\Http\Modules\Rekening\Resources\TransaksiNasabahResource;
+use App\Http\Modules\Rekening\Resources\TransaksiTerakhirResource;
 use App\Http\Modules\Rekening\Services\MutasiNasabahService;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Validation\Rule;
 
 /**
  * Rekening & mutasi milik nasabah yang login (Internet Banking, hanya baca). Rekening yang
@@ -53,11 +55,19 @@ class RekeningNasabahController extends Controller
 
         $filter = $request->validate([
             'jenis' => ['nullable', 'in:masuk,keluar'],
+            'kategori' => ['nullable', Rule::in(array_unique(array_values(config('ib.kategori'))))],
+            'q' => ['nullable', 'string', 'max:100'],
             'page' => ['nullable', 'integer', 'min:1'],
             'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
-        ], ['jenis.in' => 'Jenis harus masuk atau keluar.', 'per_page.max' => 'Maksimal 100 baris per halaman.']);
+        ], [
+            'jenis.in' => 'Jenis harus masuk atau keluar.',
+            'kategori.in' => 'Kategori tidak dikenal.',
+            'q.max' => 'Kata pencarian maksimal 100 karakter.',
+            'per_page.max' => 'Maksimal 100 baris per halaman.',
+        ]);
 
         $halaman = $this->mutasi->query($rekening, $dari, $sampai, $filter['jenis'] ?? null)
+            ->tap(fn ($query) => $this->mutasi->saring($query, $filter['kategori'] ?? null, $filter['q'] ?? null))
             ->paginate((int) ($filter['per_page'] ?? 25));
 
         return response()->json([
@@ -72,6 +82,20 @@ class RekeningNasabahController extends Controller
             ],
             'ringkasan' => $this->mutasi->ringkasan($rekening, $dari, $sampai),
         ]);
+    }
+
+    /**
+     * Transaksi terbaru dari semua rekening milik nasabah (beranda aplikasi mobile).
+     */
+    public function terakhir(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'limit' => ['nullable', 'integer', 'min:1', 'max:20'],
+        ], ['limit.max' => 'Maksimal 20 transaksi.']);
+
+        $transaksi = $this->mutasi->terakhir($this->akun($request)->nasabah_id, (int) ($data['limit'] ?? 5));
+
+        return response()->json(['data' => TransaksiTerakhirResource::collection($transaksi)]);
     }
 
     /**

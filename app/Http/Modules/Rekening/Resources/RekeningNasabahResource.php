@@ -3,6 +3,7 @@
 namespace App\Http\Modules\Rekening\Resources;
 
 use App\Http\Modules\Pengaturan\Services\PengaturanService;
+use App\Http\Modules\Rekening\Models\JenisRekening;
 use App\Http\Modules\Rekening\Models\Rekening;
 use App\Support\Money;
 use Illuminate\Http\Request;
@@ -31,6 +32,7 @@ class RekeningNasabahResource extends JsonResource
             'no_rekening' => $this->nomor,
             'produk' => $produk,
             'nama_produk' => $this->jenisRekening?->nama,
+            'utama' => $kode === JenisRekening::TABUNGAN,
             'saldo' => Money::of($this->saldo),
             'status' => $this->status === Rekening::TUTUP ? 'ditutup' : 'aktif',
             'tanggal_buka' => $this->tanggal_buka?->format('Y-m-d'),
