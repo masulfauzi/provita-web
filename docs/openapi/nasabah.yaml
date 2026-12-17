@@ -10,6 +10,7 @@ info:
        + nomor rekening) → `POST /nasabah/aktivasi` (data pribadi + No. HP + password). Tidak ada password dari teller.
     2. **Login:** `POST /nasabah/login` dengan **No. HP + password**.
     3. Rekening, mutasi, profil, ganti password, ganti No. HP.
+    4. **Hapus akun login** dari aplikasi: `POST /nasabah/akun/hapus`. Rekening dan transaksi tetap di bank.
 
     Lupa password atau kehilangan No. HP: teller menekan **Reset akun IB**, lalu nasabah aktivasi ulang.
 
@@ -18,7 +19,7 @@ info:
     2. Kirim `Authorization: Bearer <token>` di setiap permintaan. Tanpa cookie, CSRF, maupun header `Origin`.
     3. `DELETE /nasabah/token` (atau `POST /nasabah/logout`) mencabut token itu saja.
 
-    Token ditolak (`401`) bila kedaluwarsa, dicabut, akun/nasabah dinonaktifkan, akun direset teller, atau password diganti
+    Token ditolak (`401`) bila kedaluwarsa, dicabut, akun/nasabah dinonaktifkan, akun dihapus/direset teller, atau password diganti
     dari perangkat lain. Token petugas tidak berlaku di sini, dan token nasabah tidak berlaku di API petugas.
 
     ## Autentikasi web (Laravel Sanctum mode SPA)
@@ -50,7 +51,7 @@ tags:
   - name: Aktivasi
     description: Pendaftaran akun oleh nasabah sendiri (sekali), sebelum bisa login.
   - name: Autentikasi
-    description: CSRF, login dengan No. HP (cookie atau token), logout, data nasabah yang login, ganti password, ganti No. HP.
+    description: CSRF, login dengan No. HP (cookie atau token), logout, data nasabah yang login, ganti password, ganti No. HP, hapus akun login.
   - name: Profil
     description: Data pribadi nasabah.
   - name: Rekening
@@ -477,6 +478,43 @@ paths:
                   value: { message: Konfirmasi No. HP tidak sama., errors: { no_hp_confirmation: [Konfirmasi No. HP tidak sama.] } }
         '429': { $ref: '#/components/responses/TerlaluBanyak' }
 
+  /nasabah/akun/hapus:
+    post:
+      tags: [Autentikasi]
+      operationId: hapusAkun
+      summary: Hapus akun login
+      description: |
+        Nasabah menghapus akun login-nya sendiri (konfirmasi dengan password saat ini). Yang dihapus: akun login, riwayat login,
+        dan **semua token**; semua sesi web, termasuk sesi ini, berakhir. Tidak bisa dibatalkan.
+
+        Data nasabah, rekening, dan transaksi **tidak** dihapus karena merupakan pembukuan bank. Nasabah bisa aktivasi lagi
+        lewat `POST /nasabah/aktivasi/cek`, juga dengan No. HP yang sama. Maksimal 10 permintaan per menit.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              properties:
+                password: { type: string, format: password, description: Password saat ini., example: Provita2026 }
+      responses:
+        '200':
+          description: Akun login dihapus. Buang token yang tersimpan dan arahkan ke halaman login.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Pesan' }
+              example: { message: Akun login Internet Banking Anda sudah dihapus. Rekening tabungan dan data transaksi Anda tetap tersimpan di bank. Anda bisa aktivasi lagi kapan saja. }
+        '401': { $ref: '#/components/responses/BelumLogin' }
+        '419': { $ref: '#/components/responses/SesiTidakTersedia' }
+        '422':
+          description: Password salah atau kosong. Akun tidak berubah.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ValidasiError' }
+              example: { message: Password saat ini salah., errors: { password: [Password saat ini salah.] } }
+        '429': { $ref: '#/components/responses/TerlaluBanyak' }
+
   /nasabah/profil:
     get:
       tags: [Profil]
@@ -739,7 +777,7 @@ components:
 
   responses:
     BelumLogin:
-      description: Belum login, sesi habis, token kedaluwarsa/dicabut, akun/nasabah dinonaktifkan, atau password diganti/direset dari tempat lain.
+      description: Belum login, sesi habis, token kedaluwarsa/dicabut, akun/nasabah dinonaktifkan, akun dihapus/direset, atau password diganti dari tempat lain.
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Pesan' }
@@ -772,7 +810,7 @@ components:
               summary: Format bukan Y-m-d
               value: { message: Format tanggal tidak valid., errors: { dari: [Format tanggal tidak valid.] } }
     TerlaluBanyak:
-      description: Batas permintaan terlampaui (60 per menit per akun; aktivasi, password, No. HP & PDF 10 per menit).
+      description: Batas permintaan terlampaui (60 per menit per akun; aktivasi, password, No. HP, hapus akun & PDF 10 per menit).
       headers:
         Retry-After: { $ref: '#/components/headers/RetryAfter' }
       content:

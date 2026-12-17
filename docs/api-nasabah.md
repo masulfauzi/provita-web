@@ -70,7 +70,7 @@ GET  /nasabah/me             Authorization: Bearer <token>
 
 **Logout** — `DELETE /nasabah/token` → `204`, hanya token itu yang dicabut. `POST /nasabah/logout` dengan Bearer token berefek sama. Dari sesi web, `DELETE /nasabah/token` dijawab `400`.
 
-**Token menjadi `401`** bila kedaluwarsa, dicabut, akun/nasabah dinonaktifkan, akun direset teller, atau password diganti dari perangkat lain. Ganti password lewat token mempertahankan token itu dan mencabut token lain serta semua sesi web; ganti password dari web mencabut semua token.
+**Token menjadi `401`** bila kedaluwarsa, dicabut, akun/nasabah dinonaktifkan, akun dihapus nasabah atau direset teller, atau password diganti dari perangkat lain. Ganti password lewat token mempertahankan token itu dan mencabut token lain serta semua sesi web; ganti password dari web mencabut semua token.
 
 **Aktivasi tanpa sesi** — `aktivasi/cek` menambahkan `aktivasi_token` di `data`. Kirim kembali di `POST /nasabah/aktivasi` bersama field langkah 2 yang biasa.
 - Berlaku 15 menit dan sekali pakai; validasi gagal (`422`) tidak menghanguskannya.
@@ -134,6 +134,7 @@ Sebelum memanggil endpoint `POST` pertama, panggil `GET /sanctum/csrf-cookie`. B
 - **Data pribadi:** `GET`/`PUT /nasabah/profil`. No. HP tampil **hanya baca** dengan tombol "Ganti No. HP".
 - **Ganti No. HP:** form `password` (saat ini), `no_hp`, `no_hp_confirmation` → `PUT /nasabah/no-hp`. `200` → perbarui `me.no_hp`, tampilkan `message`.
 - **Ganti password:** `PUT /nasabah/password` (tidak wajib lagi).
+- **Hapus akun:** form `password` (saat ini) dengan konfirmasi → `POST /nasabah/akun/hapus`. `200` → tampilkan `message`, buang token/status login, ke halaman Login.
 
 ## Endpoint
 
@@ -156,6 +157,7 @@ Sebelum memanggil endpoint `POST` pertama, panggil `GET /sanctum/csrf-cookie`. B
 | 15 | `GET /nasabah/mutasi/terakhir` | Transaksi terakhir semua rekening | login |
 | 16 | `POST /nasabah/token` | Login aplikasi mobile | publik |
 | 17 | `DELETE /nasabah/token` | Cabut token yang dipakai (`204`) | token |
+| 18 | `POST /nasabah/akun/hapus` | Hapus akun login sendiri | login |
 
 "Login" berarti sesi web **atau** Bearer token.
 
@@ -258,6 +260,21 @@ Berhasil: `200 { "message": "Password berhasil diganti." }`. **Sesi dan token di
 - `no_hp`: format sama dengan aktivasi, unik, dan berbeda dari nomor sekarang ("No. HP baru sama dengan No. HP sekarang.").
 - Berhasil: `200 { "message": "No. HP berhasil diganti. Gunakan No. HP baru untuk masuk berikutnya.", "data": { "no_hp": "085700001111" } }`. Sesi tetap berjalan; No. HP di data pribadi ikut berubah. Batas 10 per menit.
 
+### Hapus akun login
+
+`POST /nasabah/akun/hapus` dengan `{ "password": "Provita2026" }`, lewat sesi web maupun Bearer token. Batas 10 per menit.
+
+- **Password salah `422`:** `{ "message": "Password saat ini salah.", "errors": { "password": ["Password saat ini salah."] } }`. Akun tidak berubah.
+- **Berhasil `200`:**
+
+```json
+{ "message": "Akun login Internet Banking Anda sudah dihapus. Rekening tabungan dan data transaksi Anda tetap tersimpan di bank. Anda bisa aktivasi lagi kapan saja." }
+```
+
+- **Dihapus:** akun login (No. HP login + password), riwayat login, dan semua token. Semua sesi web berakhir, termasuk sesi yang dipakai.
+- **Tetap:** data nasabah (termasuk data pribadi), rekening, dan transaksi, karena merupakan pembukuan bank.
+- Nasabah bisa [aktivasi](#aktivasi) lagi kapan saja, juga dengan No. HP yang sama.
+
 ### Profil
 
 `GET` mengembalikan field di bawah ditambah `no_hp` (No. HP login, hanya baca) dan `riwayat_login` (`[{ waktu, perangkat, ip }]`, maksimal 10).
@@ -358,7 +375,7 @@ Validasi tanggal (`422` di `dari`):
 | Status | Arti |
 | --- | --- |
 | `400` | `DELETE /nasabah/token` dari sesi web |
-| `401` | Belum login, sesi habis, token kedaluwarsa/dicabut, akun/nasabah dinonaktifkan, akun direset teller, atau password diganti dari perangkat lain → ke halaman Login |
+| `401` | Belum login, sesi habis, token kedaluwarsa/dicabut, akun/nasabah dinonaktifkan, akun dihapus atau direset teller, atau password diganti dari perangkat lain → ke halaman Login |
 | `403` `VERIFIKASI_DIPERLUKAN` | Aktivasi langkah 2 tanpa/lewat 15 menit dari langkah 1 → kembali ke langkah 1 |
 | `404` | Data tidak ada / bukan milik nasabah |
 | `409` `SUDAH_AKTIVASI` | Nasabah sudah punya akun → ke halaman Login |
@@ -373,13 +390,14 @@ Validasi tanggal (`422` di `dari`):
 - **CSRF:** aktivasi tanpa sesi tidak membaca cookie apa pun dan hasilnya hanya ada di body respons, jadi situs lain tidak bisa menumpang sesi nasabah. Permintaan dari origin frontend tetap wajib token CSRF, termasuk bila membawa Bearer token.
 - **Token:** disimpan sebagai hash SHA-256 di `personal_access_tokens` dengan ability `nasabah`; pemiliknya diperiksa setiap permintaan. Batas `ib*` dihitung per akun, sama untuk sesi dan token.
 - **Header respons API:** `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, dan HSTS bila HTTPS.
-- **Activity log `nasabah`:** aktivasi, login, logout, ganti password, ganti No. HP, simpan profil, reset akun oleh petugas, dan unduh PDF. Password tidak pernah dicatat.
+- **Activity log `nasabah`:** aktivasi, login, logout, ganti password, ganti No. HP, simpan profil, hapus akun oleh nasabah (`hapus_akun`), reset akun oleh petugas, dan unduh PDF. Password tidak pernah dicatat.
 - **Data pribadi:** API hanya mengumpulkan data di tabel Profil. NIK maupun foto dokumen tidak diminta.
 
 ## Akun nasabah
 
 - **Aktivasi oleh nasabah sendiri;** teller tidak membuat akun maupun password. Halaman detail nasabah di panel menampilkan status IB: *Belum aktivasi* (dengan identitas yang dipakai aktivasi: NISN atau No. nasabah) atau *Aktif* (No. HP login, tanggal aktivasi, login terakhir).
 - **Reset akun IB** (permission `nasabah.reset_password_ib`, teller & bendahara) untuk nasabah yang lupa password atau ganti nomor: akun dihapus, semua sesi dan tokennya langsung berakhir, lalu nasabah aktivasi ulang dan membuat No. HP & password baru.
+- **Hapus akun oleh nasabah:** [lewat aplikasi](#hapus-akun-login) dengan password. Status di panel kembali *Belum aktivasi*. Aktivitas akun yang sudah dihapus tetap ada di Log aktivitas, tetapi kolom Pengguna tertulis *Sistem*; nasabahnya terlihat dari `nasabah` dan `no_hp` di rincian entri `hapus_akun`.
 - **Token kedaluwarsa:** `php artisan sanctum:prune-expired --hours=24` dijadwalkan setiap hari 03:30.
 - **Riwayat login:** `php artisan ib:bersihkan-login` menyimpan 50 entri terakhir per akun. Dijadwalkan setiap Minggu 03:00.
 

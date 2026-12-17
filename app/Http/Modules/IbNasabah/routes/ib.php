@@ -2,6 +2,7 @@
 
 use App\Http\Modules\IbNasabah\Controllers\AktivasiNasabahController;
 use App\Http\Modules\IbNasabah\Controllers\AuthNasabahController;
+use App\Http\Modules\IbNasabah\Controllers\HapusAkunController;
 use App\Http\Modules\IbNasabah\Controllers\PasswordNasabahController;
 use App\Http\Modules\IbNasabah\Controllers\ProfilNasabahController;
 use Illuminate\Support\Facades\Route;
@@ -23,6 +24,7 @@ Route::middleware(['auth.nasabah', 'throttle:ib'])->group(function () {
     Route::post('/logout', [AuthNasabahController::class, 'logout'])->name('logout');
     Route::put('/password', [PasswordNasabahController::class, 'update'])->middleware('throttle:ib-password')->name('password');
     Route::put('/no-hp', [ProfilNasabahController::class, 'updateNoHp'])->middleware('throttle:ib-password')->name('no-hp');
+    Route::post('/akun/hapus', HapusAkunController::class)->middleware('throttle:ib-password')->name('akun.hapus');
     Route::get('/profil', [ProfilNasabahController::class, 'show'])->name('profil');
     Route::put('/profil', [ProfilNasabahController::class, 'update'])->name('profil.update');
 });

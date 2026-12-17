@@ -69,7 +69,9 @@ it('semua route nasabah kecuali aktivasi & login memakai auth.nasabah dan thrott
         }
     }
 
-    expect($route->map->uri()->intersect($publik))->toHaveCount(3);
+    expect($route->map->uri()->intersect($publik))->toHaveCount(3)
+        ->and($route->firstWhere(fn ($r) => $r->uri() === 'api/v1/nasabah/akun/hapus')->gatherMiddleware())
+        ->toContain('auth.nasabah', 'throttle:ib', 'throttle:ib-password');
 });
 
 it('membersihkan riwayat login lama, menyimpan 50 terakhir per akun', function () {

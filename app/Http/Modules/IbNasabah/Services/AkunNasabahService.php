@@ -173,19 +173,45 @@ class AkunNasabahService
         return DB::transaction(function () use ($nasabah, $petugas) {
             $akun = $nasabah->akunIb()->lockForUpdate()->first();
 
-            if (! $akun) {
-                return false;
-            }
-
-            $akun->tokens()->delete();
-            $akun->delete();
-
-            activity('nasabah')->performedOn($nasabah)->causedBy($petugas)->event('reset_akun_ib')
-                ->withProperties(['nasabah' => $nasabah->nomor, 'no_hp' => $akun->no_hp])
-                ->log('Akun Internet Banking direset petugas (wajib aktivasi ulang)');
-
-            return true;
+            return $this->hapusBesertaToken($akun, $petugas, 'reset_akun_ib', 'Akun Internet Banking direset petugas (wajib aktivasi ulang)');
         });
+    }
+
+    /**
+     * Nasabah menghapus akun login-nya sendiri (password sudah diperiksa). Data nasabah, rekening,
+     * dan transaksi tetap. False bila akun sudah terhapus oleh permintaan lain.
+     */
+    public function hapusAkun(AkunNasabah $akun, ?string $ip = null): bool
+    {
+        return DB::transaction(function () use ($akun, $ip) {
+            // Dicari per id akun, agar akun hasil aktivasi ulang tidak ikut terhapus.
+            $terkini = AkunNasabah::query()->whereKey($akun->id)->lockForUpdate()->first();
+
+            return $this->hapusBesertaToken($terkini, $akun, 'hapus_akun', 'Akun login Internet Banking dihapus oleh nasabah', ['ip' => $ip]);
+        });
+    }
+
+    /**
+     * Hapus akun (baris sudah dikunci pemanggil) beserta semua tokennya dan catat di log nasabah.
+     * Sesi web berakhir karena akunnya tidak ada lagi; riwayat login ikut terhapus (cascade).
+     *
+     * @param  array<string, mixed>  $properti
+     */
+    protected function hapusBesertaToken(?AkunNasabah $akun, User|AkunNasabah $penyebab, string $event, string $pesan, array $properti = []): bool
+    {
+        if (! $akun) {
+            return false;
+        }
+
+        $nasabah = $akun->nasabah;
+        $akun->tokens()->delete();
+        $akun->delete();
+
+        activity('nasabah')->performedOn($nasabah)->causedBy($penyebab)->event($event)
+            ->withProperties(['nasabah' => $nasabah->nomor, 'no_hp' => $akun->no_hp, ...$properti])
+            ->log($pesan);
+
+        return true;
     }
 
     /**

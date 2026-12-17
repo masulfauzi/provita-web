@@ -46,7 +46,7 @@ it('spesifikasi berformat OpenAPI 3.1 yang valid', function () {
 
     expect($spec['openapi'])->toBe('3.1.0')
         ->and($spec['info']['title'])->toBe('API Internet Banking Bank Provita')
-        ->and($spec['paths'])->toHaveCount(15);
+        ->and($spec['paths'])->toHaveCount(16);
 
     // Semua $ref menunjuk komponen yang ada.
     preg_match_all("/\\\$ref: '#\\/components\\/(\\w+)\\/(\\w+)'/", file_get_contents(base_path('docs/openapi/nasabah.yaml')), $ref, PREG_SET_ORDER);
@@ -68,7 +68,7 @@ it('setiap route Internet Banking terdokumentasi dan sebaliknya', function () {
         ->map(fn ($item) => preg_replace('#^(\w+) #', '$1 /', $item))
         ->sort()->values()->all();
 
-    expect($dokumentasi)->toBe($route)->toHaveCount(17);
+    expect($dokumentasi)->toBe($route)->toHaveCount(18);
 });
 
 it('field wajib di skema sama dengan respons API sungguhan', function () {
@@ -117,6 +117,10 @@ it('field wajib di skema sama dengan respons API sungguhan', function () {
     $token = denganToken(null)->postJson('/api/v1/nasabah/token', ['no_hp' => $akun->no_hp, 'password' => 'Provita2026', 'device_name' => 'HP'])->assertCreated()->json('data');
     expect($kunci($token))->toBe(fieldWajib($spec, ['$ref' => '#/components/schemas/TokenNasabah']))
         ->and($kunci($token['nasabah']))->toBe(fieldWajib($spec, ['$ref' => '#/components/schemas/Me']));
+
+    $hapus = denganToken($token['token'])->postJson('/api/v1/nasabah/akun/hapus', ['password' => 'Provita2026'])->assertOk()->json();
+    expect($kunci($hapus))->toBe(fieldWajib($spec, $spec['paths']['/nasabah/akun/hapus']['post']['responses']['200']['content']['application/json']['schema']))
+        ->and($hapus)->toBe($spec['paths']['/nasabah/akun/hapus']['post']['responses']['200']['content']['application/json']['example']);
 
     // Nominal string 2 desimal sesuai pola di skema.
     $pola = '/'.$spec['components']['schemas']['Nominal']['pattern'].'/';
