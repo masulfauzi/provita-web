@@ -26,9 +26,8 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
-        // Di hosting, HTTPS diterminasi oleh proxy (Cloudflare/panel); percayai header X-Forwarded-*
-        // agar redirect & URL yang dibuat Laravel memakai https, bukan http.
-        $middleware->trustProxies(at: '*');
+        // Di hosting, HTTPS diterminasi oleh proxy (Cloudflare/panel). Proxy yang dipercaya untuk
+        // header X-Forwarded-* diatur di config/trustedproxy.php (TRUSTED_PROXIES).
 
         // Cookie XSRF panel terpisah dari IB agar tidak saling menimpa (lihat ValidasiCsrf).
         $middleware->web(replace: [ValidateCsrfToken::class => ValidasiCsrf::class]);
