@@ -1,13 +1,13 @@
 openapi: 3.1.0
 info:
   title: API Internet Banking Bank Provita
-  version: 2.1.0
+  version: 2.2.0
   description: |
     API **hanya baca** untuk aplikasi Internet Banking nasabah (web `provita-ib` dan aplikasi mobile) Bank Mini SMKN 2 Semarang.
 
     ## Alur nasabah
     1. **Aktivasi (sekali):** `POST /nasabah/aktivasi/cek` (NISN untuk siswa / No. nasabah untuk guru & lembaga
-       + nomor rekening) → `POST /nasabah/aktivasi` (data pribadi + No. HP + password). Tidak ada password dari teller.
+       + nomor rekening + kode aktivasi dari teller bila diwajibkan) → `POST /nasabah/aktivasi` (data pribadi + No. HP + password). Tidak ada password dari teller.
     2. **Login:** `POST /nasabah/login` dengan **No. HP + password**.
     3. Rekening, mutasi, profil, ganti password, ganti No. HP.
     4. **Hapus akun login** dari aplikasi: `POST /nasabah/akun/hapus`. Rekening dan transaksi tetap di bank.
@@ -87,6 +87,9 @@ paths:
         - `no_rekening` boleh **salah satu** rekening milik nasabah yang belum ditutup.
         - Data tidak cocok, rekening milik orang lain/ditutup, maupun nasabah nonaktif dijawab dengan pesan yang sama.
           Maksimal **5 kali gagal per menit per identitas + IP**.
+        - `kode_aktivasi`: selama saklar server `IB_KODE_AKTIVASI_WAJIB` mati, boleh kosong dan diabaikan. Saat menyala, kode wajib;
+          identitas, rekening, atau kode yang salah/kedaluwarsa/milik orang lain dijawab sama, dan ada batas tambahan
+          **15 gagal per 5 menit per identitas** dari semua IP. Kode kosong tidak mengurangi `sisa_percobaan`.
         - Berhasil: server menyimpan status verifikasi selama 15 menit (`berlaku_sampai`). Dengan sesi web, statusnya di sesi;
           **tanpa sesi (aplikasi mobile)** respons memuat `aktivasi_token` yang dikirim kembali di langkah 2.
           Respons hanya berisi nama/kelas untuk konfirmasi, tanpa data pribadi lain.
@@ -102,6 +105,10 @@ paths:
               properties:
                 identitas: { type: string, maxLength: 50, description: NISN (siswa) atau No. nasabah (guru/karyawan/lembaga)., example: '0090025039' }
                 no_rekening: { type: string, maxLength: 50, example: '25039' }
+                kode_aktivasi:
+                  type: [string, 'null']
+                  description: Kode 8 karakter dari teller. Spasi, tanda hubung, dan besar/kecil huruf diabaikan. Wajib bila saklar server menyala.
+                  example: K7QM-4XWP
       responses:
         '200':
           description: Cocok. Lanjutkan ke `POST /nasabah/aktivasi` sebelum `berlaku_sampai`.
@@ -124,10 +131,24 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/PercobaanGagal' }
-              example:
-                message: NISN/No. nasabah atau nomor rekening tidak cocok.
-                errors: { identitas: [NISN/No. nasabah atau nomor rekening tidak cocok.] }
-                sisa_percobaan: 4
+              examples:
+                tidakCocok:
+                  summary: Data tidak cocok (kode belum wajib)
+                  value:
+                    message: NISN/No. nasabah atau nomor rekening tidak cocok.
+                    errors: { identitas: [NISN/No. nasabah atau nomor rekening tidak cocok.] }
+                    sisa_percobaan: 4
+                tidakCocokKode:
+                  summary: Data atau kode tidak cocok (kode wajib)
+                  value:
+                    message: Data aktivasi tidak cocok. Periksa NISN/No. nasabah, nomor rekening, dan kode aktivasi.
+                    errors: { identitas: ['Data aktivasi tidak cocok. Periksa NISN/No. nasabah, nomor rekening, dan kode aktivasi.'] }
+                    sisa_percobaan: 4
+                kodeKosong:
+                  summary: Kode kosong (kode wajib)
+                  value:
+                    message: Kode aktivasi wajib diisi. Minta kode ke teller Bank Mini.
+                    errors: { kode_aktivasi: [Kode aktivasi wajib diisi. Minta kode ke teller Bank Mini.] }
         '429':
           description: Terlalu banyak percobaan gagal.
           headers:
@@ -179,7 +200,7 @@ paths:
                 message: Aktivasi berhasil. Silakan masuk menggunakan No. HP dan password Anda.
                 data: { no_hp: '081311112222' }
         '403':
-          description: Belum verifikasi langkah 1, sudah lewat 15 menit, atau `aktivasi_token` salah/sudah dipakai. Kembali ke langkah 1.
+          description: Belum verifikasi langkah 1, sudah lewat 15 menit, `aktivasi_token` salah/sudah dipakai, atau kode aktivasinya diganti/kedaluwarsa setelah langkah 1. Kembali ke langkah 1.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorBerkode' }
@@ -227,7 +248,7 @@ paths:
       description: |
         Login dengan **No. HP yang didaftarkan saat aktivasi** + password. NIS/NISN/nomor rekening tidak diterima.
         No. HP tidak dikenal, password salah, maupun akun/nasabah nonaktif dijawab dengan pesan yang sama.
-        Maksimal **5 kali gagal per menit per No. HP + IP**.
+        Maksimal **5 kali gagal per menit per No. HP + IP** dan **20 kali gagal per 60 menit per No. HP** dari semua IP.
       security:
         - xsrf: []
       requestBody:
@@ -275,7 +296,7 @@ paths:
       operationId: buatToken
       summary: Login aplikasi mobile (Bearer token)
       description: |
-        Login tanpa sesi. Pesan gagal, `sisa_percobaan`, dan batas **5 kali gagal per menit per No. HP + IP** sama dengan
+        Login tanpa sesi. Pesan gagal, `sisa_percobaan`, dan kedua batas gagal sama dengan
         `POST /nasabah/login` dan dihitung bersama. `device_name` tampil di riwayat login.
       security: []
       requestBody:
@@ -488,7 +509,8 @@ paths:
         dan **semua token**; semua sesi web, termasuk sesi ini, berakhir. Tidak bisa dibatalkan.
 
         Data nasabah, rekening, dan transaksi **tidak** dihapus karena merupakan pembukuan bank. Nasabah bisa aktivasi lagi
-        lewat `POST /nasabah/aktivasi/cek`, juga dengan No. HP yang sama. Maksimal 10 permintaan per menit.
+        lewat `POST /nasabah/aktivasi/cek`, juga dengan No. HP yang sama. Saat kode aktivasi wajib diperlukan kode baru, dan
+        kalimat terakhir `message` menyesuaikan. Maksimal 10 permintaan per menit.
       requestBody:
         required: true
         content:
@@ -810,7 +832,10 @@ components:
               summary: Format bukan Y-m-d
               value: { message: Format tanggal tidak valid., errors: { dari: [Format tanggal tidak valid.] } }
     TerlaluBanyak:
-      description: Batas permintaan terlampaui (60 per menit per akun; aktivasi, password, No. HP, hapus akun & PDF 10 per menit).
+      description: |
+        Batas permintaan terlampaui (60 per menit per akun; aktivasi, password, No. HP, hapus akun & PDF 10 per menit), atau
+        password saat ini salah 20 kali dalam 60 menit (dihitung bersama untuk ganti password, ganti No. HP, dan hapus akun;
+        body juga berisi `retry_after`).
       headers:
         Retry-After: { $ref: '#/components/headers/RetryAfter' }
       content:
@@ -843,7 +868,7 @@ components:
             items: { type: string }
 
     PercobaanGagal:
-      description: Login/aktivasi gagal, dengan sisa percobaan sebelum dikunci 1 menit.
+      description: Login/aktivasi gagal, dengan sisa percobaan sebelum dikunci sementara (batas yang paling dekat habis).
       allOf:
         - $ref: '#/components/schemas/ValidasiError'
         - type: object

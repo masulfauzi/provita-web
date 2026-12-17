@@ -23,6 +23,10 @@ API **hanya baca** untuk frontend `provita-ib` (Vue 3) di `ib.<domain>` dan apli
 | `IB_SESSION_COOKIE` | `provita_ib_session` | sama | Nama cookie sesi nasabah, berbeda dengan sesi panel |
 | `IB_SESSION_LIFETIME` | `15` | `15` | Menit; frontend auto-logout setelah 10 menit diam |
 | `IB_TOKEN_HARI` | `30` | `30` | Hari; masa berlaku Bearer token aplikasi mobile sejak login |
+| `IB_KODE_AKTIVASI_WAJIB` | `false`, lalu `true` | `false` | Saklar [kode aktivasi](#kode-aktivasi); nyalakan setelah semua frontend punya kolom kode |
+| `IB_KODE_AKTIVASI_HARI` | `14` | `14` | Masa berlaku kode aktivasi (sampai akhir hari ke-14) |
+| `IB_AKTIVASI_MAKS_GAGAL`, `IB_AKTIVASI_MENIT_GAGAL` | `15`, `5` | sama | Batas gagal `aktivasi/cek` per identitas dari semua IP, hanya saat kode wajib |
+| `IB_LOGIN_MAKS_GAGAL`, `IB_LOGIN_MENIT_GAGAL` | `20`, `60` | sama | Batas gagal login per No. HP dari semua IP, dan salah password per akun |
 | `SESSION_SECURE_COOKIE` | `true` | `false` | Cookie hanya lewat HTTPS |
 
 Agar *Try it out* di `/docs/api` bisa aktivasi/login, host API juga dicantumkan di `SANCTUM_STATEFUL_DOMAINS` (mis. `ib.<domain>,api.<domain>`). Permintaan dari origin yang tidak terdaftar tidak mendapat sesi: login web dijawab `419`, aktivasi hanya bisa lewat `aktivasi_token`, dan endpoint lain `401` kecuali membawa Bearer token.
@@ -52,7 +56,7 @@ VITE_USE_MOCK=false
 Tidak memakai cookie, CSRF, maupun header `Origin`. Semua permintaan mengirim `Accept: application/json`, **termasuk unduhan PDF**; tanpa header itu error validasi dijawab `302` ke halaman web, bukan JSON.
 
 ```
-POST /nasabah/aktivasi/cek   { identitas, no_rekening }                → data.aktivasi_token
+POST /nasabah/aktivasi/cek   { identitas, no_rekening, kode_aktivasi } → data.aktivasi_token
 POST /nasabah/aktivasi       { aktivasi_token, ...data pribadi }       → 201
 POST /nasabah/token          { no_hp, password, device_name }          → 201 data.token
 GET  /nasabah/me             Authorization: Bearer <token>
@@ -65,7 +69,7 @@ GET  /nasabah/me             Authorization: Bearer <token>
 ```
 
 - `device_name` (wajib, maks. 100) tampil di riwayat login.
-- Gagal `422` dan `429` sama persis dengan [Login](#login); batas 5 kali gagal dihitung **bersama** login web.
+- Gagal `422` dan `429` sama persis dengan [Login](#login); kedua batas gagal dihitung **bersama** login web.
 - Token berlaku 30 hari sejak login (`IB_TOKEN_HARI`), tidak diperpanjang otomatis.
 
 **Logout** — `DELETE /nasabah/token` → `204`, hanya token itu yang dicabut. `POST /nasabah/logout` dengan Bearer token berefek sama. Dari sesi web, `DELETE /nasabah/token` dijawab `400`.
@@ -112,11 +116,12 @@ Sebelum memanggil endpoint `POST` pertama, panggil `GET /sanctum/csrf-cookie`. B
 - Tautan **"Belum punya akun? Aktivasi di sini"** ke halaman Aktivasi, dan teks kecil **"Lupa password atau ganti nomor? Hubungi teller Bank Mini."**
 
 ### 2. Aktivasi langkah 1 — Verifikasi
-- Field: **NISN / No. Nasabah** dan **Nomor Rekening**. Bantuan: *"Siswa: NISN. Guru/karyawan/lembaga: No. nasabah dari teller (mis. NSB-000123)."*
+- Field: **NISN / No. Nasabah**, **Nomor Rekening**, dan **Kode aktivasi**. Bantuan: *"Siswa: NISN. Guru/karyawan/lembaga: No. nasabah dari teller (mis. NSB-000123)."*
 - `POST /nasabah/aktivasi/cek` `{ identitas, no_rekening }`.
 - `200` → tampilkan konfirmasi **"Apakah ini Anda? {nama} – {kelas}"**, simpan `wajib_wali` & `berlaku_sampai`, lanjut ke langkah 2.
 - `409 SUDAH_AKTIVASI` → tampilkan `message`, tombol ke halaman Login.
 - `422` → `errors.identitas[0]` + `sisa_percobaan`. `429` → hitung mundur.
+- Field **Kode aktivasi** (`kode_aktivasi`, tampilan `XXXX-XXXX`). Bantuan: *"Minta kode ke teller Bank Mini."* Kirim apa adanya; jangan diwajibkan di frontend selama saklar server mati. `422` dengan `errors.kode_aktivasi[0]` → tampilkan di field ini.
 
 ### 3. Aktivasi langkah 2 — Data pribadi, No. HP, password
 - **Kotak info di atas form:** *"No. HP yang Anda isi akan menjadi **ID login** Internet Banking. Pastikan nomor aktif dan milik Anda sendiri."*
@@ -166,11 +171,12 @@ Sebelum memanggil endpoint `POST` pertama, panggil `GET /sanctum/csrf-cookie`. B
 **Langkah 1** — `POST /nasabah/aktivasi/cek`
 
 ```json
-{ "identitas": "0090025039", "no_rekening": "25039" }
+{ "identitas": "0090025039", "no_rekening": "25039", "kode_aktivasi": "K7QM-4XWP" }
 ```
 
 - `identitas`: **NISN** untuk siswa; **No. nasabah** untuk guru/karyawan/lembaga (`NSB-000123`, awalan `NSB-` boleh tidak ditulis, huruf besar/kecil bebas).
 - `no_rekening`: salah satu rekening milik nasabah yang belum ditutup.
+- `kode_aktivasi`: lihat [Kode aktivasi](#kode-aktivasi); diabaikan selama saklar server mati.
 - **Berhasil `200`:**
 
 ```json
@@ -187,6 +193,26 @@ Sebelum memanggil endpoint `POST` pertama, panggil `GET /sanctum/csrf-cookie`. B
 
 - **`409`:** `{ "message": "Akun sudah diaktivasi. …", "kode": "SUDAH_AKTIVASI" }`.
 - **Batas:** 5 gagal per menit per identitas + IP → `429` + `Retry-After`.
+
+#### Kode aktivasi
+
+Kode dari teller, sekali pakai. Saklar server `IB_KODE_AKTIVASI_WAJIB` menentukan apakah kode diperiksa:
+
+- **`false`:** `kode_aktivasi` boleh kosong dan diabaikan. Semua respons seperti di atas.
+- **`true`:** kode wajib.
+  - Format 8 karakter dari `ABCDEFGHJKMNPQRSTUVWXYZ23456789`, ditampilkan `XXXX-XXXX`. Spasi, tanda hubung, dan besar/kecil huruf diabaikan.
+  - **Kode kosong `422`**, apa pun identitasnya dan tanpa mengurangi `sisa_percobaan`: `errors.kode_aktivasi: ["Kode aktivasi wajib diisi. Minta kode ke teller Bank Mini."]`.
+  - **Identitas, rekening, atau kode salah, kode kedaluwarsa, terpakai, atau milik orang lain `422`**, selalu sama:
+
+```json
+{ "message": "Data aktivasi tidak cocok. Periksa NISN/No. nasabah, nomor rekening, dan kode aktivasi.",
+  "errors": { "identitas": ["Data aktivasi tidak cocok. Periksa NISN/No. nasabah, nomor rekening, dan kode aktivasi."] }, "sisa_percobaan": 4 }
+```
+
+  - **`409 SUDAH_AKTIVASI`** bila identitas + rekening cocok dan akunnya sudah ada, apa pun kodenya.
+  - **Batas tambahan:** 15 gagal per 5 menit per identitas dari semua IP → `429`. `sisa_percobaan` mengikuti batas yang paling dekat habis.
+
+Kode baru dihabiskan saat langkah 2 berhasil. Bila di antara kedua langkah kode diganti teller, kedaluwarsa, atau saklar baru dinyalakan, langkah 2 dijawab `403 VERIFIKASI_DIPERLUKAN`.
 
 **Langkah 2** — `POST /nasabah/aktivasi` (dalam sesi/cookie yang sama, atau dengan `aktivasi_token` untuk [aplikasi mobile](#aplikasi-mobile-bearer-token); maks. 15 menit setelah langkah 1)
 
@@ -222,7 +248,7 @@ Sebelum memanggil endpoint `POST` pertama, panggil `GET /sanctum/csrf-cookie`. B
 { "message": "No. HP atau password salah.", "errors": { "no_hp": ["No. HP atau password salah."] }, "sisa_percobaan": 3 }
 ```
 
-- **Batas percobaan:** 5 gagal per menit per No. HP + IP. Setelah itu `429` dengan header `Retry-After: <detik>` dan body `{ "message": "...", "retry_after": 45 }`.
+- **Batas percobaan:** 5 gagal per menit per No. HP + IP, **dan** 20 gagal per 60 menit per No. HP dari semua IP, dihitung bersama `POST /nasabah/token`. Setelah itu `429` dengan header `Retry-After: <detik>` dan body `{ "message": "...", "retry_after": 45 }`; `retry_after` bisa sampai 3600. Berlaku sama untuk No. HP yang tidak terdaftar. Login berhasil menghapus hitungan.
 
 ### Me
 
@@ -252,6 +278,8 @@ Sebelum memanggil endpoint `POST` pertama, panggil `GET /sanctum/csrf-cookie`. B
 
 Berhasil: `200 { "message": "Password berhasil diganti." }`. **Sesi dan token di perangkat lain dikeluarkan** (`401`), sedangkan sesi/token ini tetap. Batas 10 permintaan per menit.
 
+**Salah password saat ini** dihitung bersama untuk ganti password, ganti No. HP, dan hapus akun: 20 kali per 60 menit per akun → `429` dengan `{ message, retry_after }`. Hitungan ini terpisah dari login.
+
 ### Ganti No. HP
 
 `PUT /nasabah/no-hp` dengan `{ password, no_hp, no_hp_confirmation }`.
@@ -273,7 +301,7 @@ Berhasil: `200 { "message": "Password berhasil diganti." }`. **Sesi dan token di
 
 - **Dihapus:** akun login (No. HP login + password), riwayat login, dan semua token. Semua sesi web berakhir, termasuk sesi yang dipakai.
 - **Tetap:** data nasabah (termasuk data pribadi), rekening, dan transaksi, karena merupakan pembukuan bank.
-- Nasabah bisa [aktivasi](#aktivasi) lagi kapan saja, juga dengan No. HP yang sama.
+- Nasabah bisa [aktivasi](#aktivasi) lagi kapan saja, juga dengan No. HP yang sama. Saat kode aktivasi wajib, diperlukan kode baru, dan kalimat terakhir `message` menjadi "Untuk aktivasi lagi, minta kode aktivasi baru ke teller Bank Mini." Tampilkan `message` dari server, jangan teks tetap.
 
 ### Profil
 
@@ -386,17 +414,22 @@ Validasi tanggal (`422` di `dari`):
 ## Keamanan
 
 - **Middleware:** `aktivasi/cek`, `aktivasi`, dan `login` melewati `ib.sesi` (wajib sesi, selain itu `419`; pengecualian hanya aktivasi mobile); `POST token` publik tanpa sesi; semua route `api/v1/nasabah/*` lain melewati `auth.nasabah` dan `throttle:ib` (60 per menit per akun). Ini dijaga oleh test *route inventory*.
-- **Aktivasi:** pesan gagal sama untuk semua penyebab, dibatasi 5 per menit; respons cek hanya berisi nama/kelas. Siapa pun yang tahu NISN **dan** nomor rekening bisa mengaktivasi akun yang belum aktif, jadi sosialisasikan agar nasabah segera aktivasi. Bila terlanjur diaktivasi orang lain, teller mereset akun.
+- **Aktivasi:** pesan gagal sama untuk semua penyebab, dibatasi 5 per menit; respons cek hanya berisi nama/kelas. **Selama kode aktivasi belum wajib**, siapa pun yang tahu NISN **dan** nomor rekening bisa mengaktivasi akun yang belum aktif. Bila terlanjur diaktivasi orang lain, teller mereset akun.
+- **Kode aktivasi:** disimpan sebagai HMAC-SHA256 dengan `APP_KEY` (kode tetap berlaku setelah rotasi kunci bila kunci lama ada di `APP_PREVIOUS_KEYS`). Kode asli hanya ada di respons penerbitan (`no-store`), tidak di log, sesi, maupun props Inertia. Slip memuat NISN, jadi slip yang hilang harus segera diganti kodenya.
+- **Batas per akun:** tidak bergantung pada IP, sehingga tetap berlaku bila penyerang berganti IP. Konsekuensinya, orang yang tahu No. HP nasabah bisa sengaja mengunci **login baru** nasabah itu sampai 60 menit; sesi dan token yang sudah ada tidak terganggu. Jendela aktivasi sengaja dibuat pendek (5 menit) karena kodenya tidak mungkin ditebak dalam jatah itu. Memperkecil menit memperpendek kunci tetapi menambah jatah tebakan.
+- **Lama respons login** dibuat sama untuk No. HP terdaftar, tidak terdaftar, dan akun nonaktif.
+- **IP klien** bergantung pada `TRUSTED_PROXIES`, lihat README.
 - **CSRF:** aktivasi tanpa sesi tidak membaca cookie apa pun dan hasilnya hanya ada di body respons, jadi situs lain tidak bisa menumpang sesi nasabah. Permintaan dari origin frontend tetap wajib token CSRF, termasuk bila membawa Bearer token.
 - **Token:** disimpan sebagai hash SHA-256 di `personal_access_tokens` dengan ability `nasabah`; pemiliknya diperiksa setiap permintaan. Batas `ib*` dihitung per akun, sama untuk sesi dan token.
 - **Header respons API:** `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, dan HSTS bila HTTPS.
-- **Activity log `nasabah`:** aktivasi, login, logout, ganti password, ganti No. HP, simpan profil, hapus akun oleh nasabah (`hapus_akun`), reset akun oleh petugas, dan unduh PDF. Password tidak pernah dicatat.
+- **Activity log `nasabah`:** aktivasi, login, logout, ganti password, ganti No. HP, simpan profil, hapus akun oleh nasabah (`hapus_akun`), reset akun oleh petugas, penerbitan dan pemakaian kode aktivasi, dan unduh PDF. Password dan kode tidak pernah dicatat.
 - **Data pribadi:** API hanya mengumpulkan data di tabel Profil. NIK maupun foto dokumen tidak diminta.
 
 ## Akun nasabah
 
 - **Aktivasi oleh nasabah sendiri;** teller tidak membuat akun maupun password. Halaman detail nasabah di panel menampilkan status IB: *Belum aktivasi* (dengan identitas yang dipakai aktivasi: NISN atau No. nasabah) atau *Aktif* (No. HP login, tanggal aktivasi, login terakhir).
 - **Reset akun IB** (permission `nasabah.reset_password_ib`, teller & bendahara) untuk nasabah yang lupa password atau ganti nomor: akun dihapus, semua sesi dan tokennya langsung berakhir, lalu nasabah aktivasi ulang dan membuat No. HP & password baru.
+- **Kode aktivasi** (permission `nasabah.kode_aktivasi`, teller & bendahara): diterbitkan dari detail nasabah, atau per kelas di **Nasabah → Kode aktivasi** (maks. 500 slip per PDF). Hanya untuk nasabah aktif tanpa akun IB. Satu nasabah satu kode: kode baru menghanguskan yang lama. Kode hanya tampil sekali.
 - **Hapus akun oleh nasabah:** [lewat aplikasi](#hapus-akun-login) dengan password. Status di panel kembali *Belum aktivasi*. Aktivitas akun yang sudah dihapus tetap ada di Log aktivitas, tetapi kolom Pengguna tertulis *Sistem*; nasabahnya terlihat dari `nasabah` dan `no_hp` di rincian entri `hapus_akun`.
 - **Token kedaluwarsa:** `php artisan sanctum:prune-expired --hours=24` dijadwalkan setiap hari 03:30.
 - **Riwayat login:** `php artisan ib:bersihkan-login` menyimpan 50 entri terakhir per akun. Dijadwalkan setiap Minggu 03:00.

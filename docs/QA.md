@@ -759,6 +759,14 @@ Pengujian sisi panel untuk akun Internet Banking nasabah dan isian alamat/wali b
 | IBP-08 | Ubah lagi: Kode pos `501`, RT `1234`. Simpan. | Ditolak dengan pesan di bawah Kode pos dan RT. | | |
 | IBP-09 | Buka nasabah hasil impor/lama yang hanya punya alamat satu baris, klik Ubah. | Isian Alamat (jalan) terisi alamat lama, sehingga tidak hilang saat disimpan. | | |
 | IBP-10 | Setelah Budi aktivasi, ubah **Nomor HP** Budi di form Ubah nasabah. | Data nasabah tersimpan, tetapi **No. HP login** di kartu Internet Banking tidak berubah (No. HP login hanya diganti nasabah dari menu profil IB atau lewat reset akun). | | |
+| IBP-11 | Buka detail nasabah siswa aktif yang belum aktivasi, lalu klik **Terbitkan kode aktivasi**. | Jendela menampilkan kode `XXXX-XXXX` dan tanggal berlaku (14 hari). **Cetak slip** membuka PDF berisi nama, kelas, NISN, kode, langkah, dan tanggal berlaku. Setelah ditutup, status **Kode berlaku sampai …** tampil tetapi kodenya tidak bisa dilihat lagi, juga setelah tombol Kembali/Muat ulang. | | |
+| IBP-12 | Klik **Terbitkan kode baru** pada nasabah yang sama. | Muncul peringatan bahwa kode lama langsung hangus. **Batal** tidak mengubah apa pun; **Ya, terbitkan baru** menampilkan kode baru. | | |
+| IBP-13 | Buka nasabah yang sudah aktivasi dan nasabah nonaktif. | Tidak ada tombol terbitkan kode. | | |
+| IBP-14 | **Nasabah → Kode aktivasi**, pilih dua kelas, biarkan **Lewati siswa tersebut**, klik **Terbitkan … kode**. | Jumlah kode = belum aktivasi dikurangi yang masih punya kode. PDF berisi 10 slip per halaman A4, urut kelas lalu nama, garis potong terlihat. | | |
+| IBP-15 | Pilih kelas yang sama, pilih **Terbitkan kode baru untuk semua**. | Konfirmasi menyebut jumlah kode yang akan hangus. Slip lama tidak bisa dipakai lagi. | | |
+| IBP-16 | *(Saklar `IB_KODE_AKTIVASI_WAJIB=true`)* Aktivasi dengan kode kosong, kode salah, lalu kode benar (huruf kecil, tanpa strip). | Kosong: "Kode aktivasi wajib diisi. Minta kode ke teller Bank Mini." Salah: "Data aktivasi tidak cocok. Periksa NISN/No. nasabah, nomor rekening, dan kode aktivasi." Benar: berhasil. | | |
+| IBP-17 | *(Saklar menyala)* Reset akun IB nasabah dari IBP-16, lalu aktivasi lagi dengan kode yang sama. | Pesan reset menyebut "dengan kode aktivasi baru". Kode lama ditolak, status panel **Kode sudah dipakai**; kode baru dari teller diterima. | | |
+| IBP-18 | Sebagai `bendahara`, buka **Log aktivitas**. Sebagai `admin1`, buka `/nasabah/kode-aktivasi`. | Penerbitan (satuan dan massal) dan pemakaian kode tercatat dengan nama petugas, tanpa kodenya. `admin1` mendapat 403. | | |
 
 ---
 
@@ -793,8 +801,8 @@ Pengujian sisi panel untuk akun Internet Banking nasabah dan isian alamat/wali b
 | 25. Komputer terdaftar | 11 | | | |
 | 26. Pinjaman | 18 | | | |
 | 27. Impor data sistem lama | 11 | | | |
-| 28. Akun Internet Banking (panel) | 10 | | | |
-| **Total** | **318** | | | |
+| 28. Akun Internet Banking (panel) | 18 | | | |
+| **Total** | **326** | | | |
 
 **Daftar bug ditemukan**
 

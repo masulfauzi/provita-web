@@ -143,7 +143,7 @@ Penerimaan & pengeluaran kas tidak punya tabel sendiri: dicatat di tabel `transa
 
 **Impor data sistem lama** (Data Master → Nasabah → **Impor dari Excel**, permission `nasabah.impor`, khusus bendahara; dipakai sekali saat migrasi): file .xlsx berkolom `kelas, nipd, nisn, nama_nasabah, saldo, jenis_nasabah, jenis_rekening`, satu baris = satu rekening. Siswa dikelompokkan per NISN (nama, kelas, dan NIS diambil dari baris Tabungan Pelajar); guru/karyawan/lembaga satu baris satu nasabah; jenis kelamin dikosongkan. Nomor rekening = `nipd` (nomor lama), atau prefix jenis + NISN bila kosong. **Periksa** menampilkan ringkasan, error, dan peringatan per nomor baris tanpa menyimpan; **Impor sekarang** hanya aktif bila tidak ada error dan berjalan dalam satu DB transaction. Saldo masuk sebagai `saldo_awal` rekening (tanpa baris transaksi, tidak muncul di sesi kas/buku tabungan), lalu satu jurnal D Kas / K Simpanan tabungan nasabah per tanggal saldo awal (default 30-10-2026). NISN atau nomor rekening yang sudah ada ditolak, sehingga impor tidak bisa terjadi dua kali. File asli `docs/data_nasabah.xlsx` berisi data pribadi dan diabaikan git.
 
-**Internet Banking nasabah** (API untuk frontend `provita-ib` dan aplikasi mobile, hanya baca): nasabah **aktivasi sendiri** (NISN untuk siswa / No. nasabah untuk guru & lembaga + nomor rekening, lalu isi data pribadi, No. HP, dan password) → **login dengan No. HP** (guard `nasabah`; web memakai Sanctum SPA dengan cookie sesi sendiri, aplikasi mobile memakai Bearer token dari `POST /api/v1/nasabah/token` yang berlaku `IB_TOKEN_HARI` hari) → saldo, mutasi, PDF rekening koran, ganti password, ganti No. HP, hapus akun login sendiri. Kepemilikan rekening ditegakkan di API (404 untuk rekening orang lain). Nasabah yang lupa password atau ganti nomor direset teller lewat tombol **Reset akun IB** di detail nasabah (permission `nasabah.reset_password_ib`), lalu aktivasi ulang. Detail endpoint, kode error, dan konfigurasi `.env` (CORS, `SANCTUM_STATEFUL_DOMAINS`, `IB_SESSION_DOMAIN`) ada di [`docs/api-nasabah.md`](docs/api-nasabah.md); dokumentasi Swagger (OpenAPI 3.1) bisa dibuka publik di `/docs/api` dari spesifikasi [`docs/openapi/nasabah.yaml`](docs/openapi/nasabah.yaml). Lokal: `SANCTUM_STATEFUL_DOMAINS=localhost:5173`, lalu jalankan `provita-ib` dengan `VITE_USE_MOCK=false VITE_API_URL=http://localhost:8000/api/v1`; seeder lokal membuat nasabah contoh (NISN `0090025039` + rekening `25039` belum aktivasi; login `081234567890` / `Provita2026`).
+**Internet Banking nasabah** (API untuk frontend `provita-ib` dan aplikasi mobile, hanya baca): nasabah **aktivasi sendiri** (NISN untuk siswa / No. nasabah untuk guru & lembaga + nomor rekening, lalu isi data pribadi, No. HP, dan password) → **login dengan No. HP** (guard `nasabah`; web memakai Sanctum SPA dengan cookie sesi sendiri, aplikasi mobile memakai Bearer token dari `POST /api/v1/nasabah/token` yang berlaku `IB_TOKEN_HARI` hari) → saldo, mutasi, PDF rekening koran, ganti password, ganti No. HP, hapus akun login sendiri. Kepemilikan rekening ditegakkan di API (404 untuk rekening orang lain). Nasabah yang lupa password atau ganti nomor direset teller lewat tombol **Reset akun IB** di detail nasabah (permission `nasabah.reset_password_ib`), lalu aktivasi ulang. **Kode aktivasi** (permission `nasabah.kode_aktivasi`, teller & bendahara): kode sekali pakai yang berlaku 14 hari, diterbitkan dari detail nasabah atau per kelas (Nasabah → **Kode aktivasi**, PDF slip untuk digunting); baru diwajibkan API bila `IB_KODE_AKTIVASI_WAJIB=true`. Detail endpoint, kode error, dan konfigurasi `.env` (CORS, `SANCTUM_STATEFUL_DOMAINS`, `IB_SESSION_DOMAIN`) ada di [`docs/api-nasabah.md`](docs/api-nasabah.md); dokumentasi Swagger (OpenAPI 3.1) bisa dibuka publik di `/docs/api` dari spesifikasi [`docs/openapi/nasabah.yaml`](docs/openapi/nasabah.yaml). Lokal: `SANCTUM_STATEFUL_DOMAINS=localhost:5173`, lalu jalankan `provita-ib` dengan `VITE_USE_MOCK=false VITE_API_URL=http://localhost:8000/api/v1`; seeder lokal membuat nasabah contoh (NISN `0090025039` + rekening `25039` belum aktivasi; login `081234567890` / `Provita2026`).
 
 ## Deploy di VPS
 
@@ -152,6 +152,37 @@ Penerimaan & pengeluaran kas tidak punya tabel sendiri: dicatat di tabel `transa
    - Internet Banking: set `IB_URL`, `SANCTUM_STATEFUL_DOMAINS`, `IB_SESSION_DOMAIN`, `SESSION_SECURE_COOKIE=true` (lihat `docs/api-nasabah.md`); nasabah mengaktivasi akunnya sendiri dari aplikasi IB.
    - Bila ada pengaturan atau akun bawaan baru (mis. fitur Pinjaman), jalankan juga seeder-nya: `php artisan db:seed --class="App\Http\Modules\Pengaturan\Database\Seeders\PengaturanSeeder" --force` (hanya menambah kunci baru, nilai lama tidak ditimpa) dan `php artisan db:seed --class="App\Http\Modules\Akuntansi\Database\Seeders\AkuntansiSeeder" --force` (mengembalikan nama, kategori, peran, dan status aktif akun bawaan sesuai kode; akun tambahan buatan bendahara tidak tersentuh)
 3. `php artisan config:cache && php artisan route:cache && php artisan view:cache`
+
+### Merilis kode aktivasi
+
+Urutannya penting: saklar baru dinyalakan setelah semua aplikasi nasabah punya kolom kode.
+
+1. Deploy aplikasi ini dengan `IB_KODE_AKTIVASI_WAJIB=false` (atau tanpa variabelnya), lalu:
+   ```bash
+   php artisan migrate --force                  # tabel baru kode_aktivasi, tabel lain tidak berubah
+   php artisan permission:sync-modules          # izin baru nasabah.kode_aktivasi untuk teller & bendahara
+   php artisan config:cache && php artisan route:cache && php artisan view:cache
+   ```
+   Tanpa `permission:sync-modules`, tombol kode tidak muncul untuk siapa pun.
+2. Teller menerbitkan dan membagikan kode (berlaku 14 hari, jadi jangan terlalu jauh sebelum langkah 4).
+3. Deploy `provita-ib` dan rilis aplikasi mobile yang punya kolom kode.
+4. Ubah `.env` menjadi `IB_KODE_AKTIVASI_WAJIB=true`, lalu `php artisan config:cache`. Nasabah yang sedang di antara langkah 1 dan 2 aktivasi diminta mengulang dari langkah 1. Untuk kembali, ubah ke `false` dan `config:cache` lagi.
+
+### IP klien
+
+Batas percobaan per IP dan IP di log memakai `request()->ip()`, yang dibaca dari `X-Forwarded-For` sesuai `TRUSTED_PROXIES` (bawaan `*`, percaya pada siapa pun yang tersambung langsung ke PHP). Akibatnya tergantung rangkaian server:
+
+| Rangkaian | Dengan `*` |
+| --- | --- |
+| Cloudflare → PHP/web server | IP klien benar, tidak bisa dipalsukan |
+| Cloudflare → proxy lokal (mis. nginx) → PHP | Yang terbaca IP Cloudflare, sama untuk banyak nasabah |
+| Klien → server langsung (melewati Cloudflare) | **Klien bebas memalsukan IP** |
+
+Batas per No. HP dan per akun tidak terpengaruh. Cara memperbaiki:
+
+1. Tutup port 80/443 server untuk selain [rentang IP Cloudflare](https://www.cloudflare.com/ips/).
+2. Isi `TRUSTED_PROXIES` dengan rentang Cloudflare **dan** IP proxy lokal bila ada, mis. `127.0.0.1,173.245.48.0/20,...`, lalu `php artisan config:cache`.
+3. Periksa: login, lalu cocokkan IP di Log aktivitas dengan IP publik Anda. Ulangi dengan header `X-Forwarded-For` palsu; IP yang tercatat tidak boleh berubah. Daftar yang tidak lengkap membuat semua nasabah tercatat dengan IP proxy; kembalikan ke `*` bila itu terjadi.
 
 Migration masih tahap pengembangan: **satu file per tabel**, hanya struktur akhir (tanpa pengubahan data); data awal ada di `{Modul}Seeder`. Bila file migration disederhanakan ulang, database lama dibuat ulang dengan `php artisan migrate:fresh --seed --force` (semua data terhapus).
 
