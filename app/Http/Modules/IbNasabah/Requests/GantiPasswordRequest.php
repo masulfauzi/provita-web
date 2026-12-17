@@ -19,9 +19,11 @@ class GantiPasswordRequest extends FormRequest
         $akun = $this->user('nasabah');
         $terlarang = app(AkunNasabahService::class)->identitasTerlarang($akun->nasabah, $akun->no_hp);
 
+        $lama = $this->input('password_lama');
+
         return [
             'password_lama' => ['bail', 'required', 'string', new PasswordSaatIni($akun)],
-            'password' => ['required', 'string', 'max:255', new PasswordNasabah($terlarang, (string) $this->input('password_lama'))],
+            'password' => ['bail', 'required', 'string', 'max:255', new PasswordNasabah($terlarang, is_string($lama) ? $lama : null)],
             'password_confirmation' => ['required', 'same:password'],
         ];
     }
