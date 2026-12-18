@@ -15,7 +15,7 @@ Dokumen ini berisi daftar uji manual untuk aplikasi Bank Mini SMK Negeri 2 Semar
 8. [Buka rekening](#8-buka-rekening)
 9. [Setor & tarik](#9-setor--tarik)
 10. [Koreksi transaksi](#10-koreksi-transaksi)
-11. [Tutup rekening](#11-tutup-rekening)
+11. [Tutup rekening & ekspor rekening](#11-tutup-rekening--ekspor-rekening)
 12. [Cetak buku tabungan](#12-cetak-buku-tabungan)
 13. [Penerimaan kas](#13-penerimaan-kas)
 14. [Pengeluaran kas](#14-pengeluaran-kas)
@@ -340,7 +340,7 @@ Login sebagai `bendahara`.
 
 ---
 
-## 11. Tutup rekening
+## 11. Tutup rekening & ekspor rekening
 
 Login sebagai `teller`.
 
@@ -354,6 +354,12 @@ Login sebagai `teller`.
 | TUP-06 | Daftar rekening, filter status **Ditutup**. | R3 dan R4. | | |
 | TUP-07 | Login `bendahara`, buka buku tabungan R4. | Tidak ada tombol Koreksi (rekening sudah ditutup). | | |
 | TUP-08 | Buka **Data Master → Nasabah** dan lihat kolom **Total saldo**. | Budi **Rp 325.000** (3 rekening: 275.000 + 50.000 + 0), Citra Rp 0 (1 rekening, ditutup), Dedi **Rp 50.000** (1 rekening), Eko dan OSIS Rp 0 "Belum ada rekening". | | |
+| EKS-01 | **Ekspor data rekening (teller):** masih sebagai `teller`, buka **Tabungan → Rekening**. Lalu ketik di alamat browser `/rekening/ekspor`. | Tombol **Ekspor Excel** tidak tampil. Alamat menampilkan halaman **403**. | | |
+| EKS-02 | Login `bendahara`, buka **Tabungan → Rekening** tanpa pencarian/filter, klik **Ekspor Excel** (di sebelah filter status). | File `rekening_YYYY-MM-DD_HHmm.xlsx` terunduh; tanggal dan jam sesuai waktu ekspor (WIB). Halaman daftar tidak berubah. | | |
+| EKS-03 | Buka file tersebut di Excel/LibreOffice. | Kop: nama bank dari Pengaturan, "Data Rekening", "Diekspor <tanggal jam> WIB oleh Bendahara", "Filter: tidak ada (semua rekening, termasuk yang ditutup)". Kolom: No, Nomor rekening, Jenis rekening, Nama nasabah, No. nasabah, Jenis nasabah, NIS/NISN, Kelas, Status, Tanggal buka, Tanggal tutup, Saldo; **tidak ada** NIK, alamat, No. HP, atau data lahir. 5 baris urut nomor rekening: `198001012005011001` (Dedi, Guru, kolom NIS/NISN berisi NIP, Rp 50.000), `29999999901` (Budi, Tabungan Pendidikan, Rp 50.000), `9999999901` (Budi, NIS/NISN "24001 / 9999999901", X TKJ 1, Rp 275.000), `99999999011` (Budi, Ditutup, tanggal tutup T, Rp 0), `9999999902` (Citra, Ditutup, Rp 0). Baris **Total**: "5 rekening" dan **Rp 375.000**. | | |
+| EKS-04 | Di file: klik sel Saldo dan Tanggal buka, lalu tulis `=SUM(...)` untuk kolom Saldo di sel kosong. | Saldo berupa angka berformat Rp (bisa dijumlah), tanggal berupa tanggal Excel (bisa diurutkan/difilter). Hasil SUM = baris Total. Nomor rekening tetap utuh (tidak berubah menjadi 1,98E+17). | | |
+| EKS-05 | Di daftar, pilih filter status **Ditutup** → **Ekspor Excel**. Hapus filter, cari `Budi` dan pilih jenis **Tabungan Pendidikan** → **Ekspor Excel**. | Ekspor pertama: 2 baris (`99999999011`, `9999999902`), total Rp 0, kop "Filter: status ditutup". Ekspor kedua: 1 baris (`29999999901`), kop "Filter: pencarian "Budi"; jenis Tabungan Pendidikan". Isi selalu sama dengan daftar di layar (semua halaman). | | |
+| EKS-06 | Buka **Sistem → Log aktivitas**, kategori **rekening**. | Ada catatan "Ekspor data rekening ke Excel (5 rekening)", "(2 rekening)", dan "(1 rekening)" oleh Bendahara, berisi filter jenis/status, "pencarian: ya/tidak", dan jumlah rekening. Kata `Budi` **tidak** tercatat. | | |
 
 ---
 
@@ -642,7 +648,7 @@ Login bergantian sebagai `teller`, `admin1`, dan `bendahara`. Beri ✅ bila sesu
 | HAK-01 | Login `teller`, cocokkan menu dengan tabel 23.1. | Sesuai kolom teller. | | |
 | HAK-02 | Login `admin1` (`Rahasia123`), cocokkan menu. | Sesuai kolom admin1. | | |
 | HAK-03 | Login `bendahara`, cocokkan menu. Buka **Pinjaman**. | Sesuai kolom bendahara. Pinjaman menampilkan daftar pinjaman dan tombol **Pinjaman baru**. | | |
-| HAK-04 | Sebagai `teller`, ketik langsung di alamat browser: `/jurnal`, `/akun`, `/pengguna`, `/log-aktivitas`, `/jenis-rekening`, `/perangkat`. | Setiap alamat menampilkan halaman **403 / tidak punya akses**, bukan isi halaman. | | |
+| HAK-04 | Sebagai `teller`, ketik langsung di alamat browser: `/jurnal`, `/akun`, `/pengguna`, `/log-aktivitas`, `/jenis-rekening`, `/perangkat`, `/rekening/ekspor`. | Setiap alamat menampilkan halaman **403 / tidak punya akses**, bukan isi halaman. | | |
 | HAK-05 | Sebagai `admin1`, ketik `/rekening`, `/nasabah`, `/transaksi`, `/kas/penerimaan`, `/kas/sesi`, `/laporan`, `/laporan/harian`, `/autodebet`, `/perangkat`, `/pinjaman`. | Semua 403. Tanda sesi kas tidak tampil di bagian atas. | | |
 | HAK-06 | Sebagai `teller`, buka Pengaturan. | Kartu **Operasional harian** bisa diubah. Kartu **Keuangan** dan **Umum** bertanda **Hanya lihat**, isian abu-abu, tanpa tombol Simpan. | | |
 | HAK-07 | Sebagai `admin1`, buka Pengaturan. | Kartu **Umum** bisa diubah; **Operasional harian** dan **Keuangan** hanya lihat. | | |
@@ -673,6 +679,7 @@ Login bergantian sebagai `teller`, `admin1`, dan `bendahara`. Beri ✅ bila sesu
 | UMM-13 | Tutup sesi dengan uang fisik = saldo kas seharusnya (S + Rp 200.000). | Tanda **Cocok**, sesi ditutup tanpa selisih. Tombol **Tambah modal** dan ikon hapus tidak tampil lagi; rincian tambahan modal tetap terlihat. | | |
 | UMM-14 | **Ubah jenis menjadi lembaga:** buka nasabah **Budi Santoso** (R1 dan R2 aktif), klik **Ubah**, ganti jenis menjadi **Lembaga**, simpan. Ulangi dengan nasabah yang sudah aktivasi Internet Banking dan hanya punya satu Tabungan Pelajar aktif (bila ada). | Budi ditolak dengan pesan di bawah Jenis nasabah: "Tidak bisa diubah menjadi lembaga. Nasabah masih punya rekening aktif 29999999901 (Tabungan Pendidikan). …". Nasabah ber-akun IB: "… punya akun Internet Banking … Reset akun IB-nya terlebih dahulu." Data tidak berubah. | | |
 | UMM-15 | Ubah OSIS (lembaga) menjadi jenis **Karyawan** (isi jenis kelamin), simpan, lalu kembalikan menjadi **Lembaga**. | Keduanya tersimpan: OSIS hanya punya satu rekening aktif Tabungan Pelajar dan tidak punya akun IB. | | |
+| UMM-16 | **Ekspor rekening lembaga:** login `bendahara`, buka **Tabungan → Rekening**, cari `OSIS`, klik **Ekspor Excel**. | Baris rekening OSIS: Jenis nasabah **Lembaga**, kolom **NIS/NISN** dan **Kelas** kosong; No. nasabah dan saldo tetap terisi. Total = jumlah baris rekening OSIS. | | |
 
 ---
 
@@ -789,7 +796,7 @@ Pengujian sisi panel untuk akun Internet Banking nasabah dan isian alamat/wali b
 | 8. Buka rekening | 17 | | | |
 | 9. Setor & tarik | 14 | | | |
 | 10. Koreksi transaksi | 6 | | | |
-| 11. Tutup rekening | 8 | | | |
+| 11. Tutup rekening & ekspor rekening | 14 | | | |
 | 12. Cetak buku tabungan | 12 | | | |
 | 13. Penerimaan kas | 11 | | | |
 | 14. Pengeluaran kas | 5 | | | |
@@ -802,12 +809,12 @@ Pengujian sisi panel untuk akun Internet Banking nasabah dan isian alamat/wali b
 | 21. Autodebet | 16 | | | |
 | 22. Log aktivitas | 8 | | | |
 | 23. Hak akses | 10 | | | |
-| 24. Uji umum & ketahanan | 15 | | | |
+| 24. Uji umum & ketahanan | 16 | | | |
 | 25. Komputer terdaftar | 11 | | | |
 | 26. Pinjaman | 18 | | | |
 | 27. Impor data sistem lama | 11 | | | |
 | 28. Akun Internet Banking (panel) | 21 | | | |
-| **Total** | **331** | | | |
+| **Total** | **338** | | | |
 
 **Daftar bug ditemukan**
 

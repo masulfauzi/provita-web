@@ -48,7 +48,7 @@ Buka http://localhost:8000, lalu login dengan username `bendahara` atau `teller`
 
 | Peran | Akses |
 | --- | --- |
-| `bendahara` | Semua menu. Otomatis mendapat setiap permission baru. |
+| `bendahara` | Semua menu. Otomatis mendapat setiap permission baru. Beberapa permission hanya untuk bendahara (`"roles": []` di `module.json`), mis. `rekening.ekspor` (ekspor data rekening ke Excel), `nasabah.impor`, koreksi transaksi. |
 | `teller` | Buka/tutup sesi kas, setoran, penarikan, penutupan, buku tabungan, penerimaan & pengeluaran kas, laporan kas harian, melihat & mengunduh laporan keuangan; pengaturan hanya tanggal transaksi. |
 | `admin` | Kelola pengguna, jenis rekening, pengaturan umum/teknis, dan mencari data siswa (Daftar siswa). |
 
@@ -146,6 +146,10 @@ Penerimaan & pengeluaran kas tidak punya tabel sendiri: dicatat di tabel `transa
 
 **Cetak buku tabungan** (tombol **Cetak buku** di halaman rekening, permission `rekening.cetak`): mencetak baris `No | Tanggal | Sandi | Debit | Kredit | Saldo | Paraf` langsung ke halaman buku tabungan fisik. Data dipilih dari mutasi yang belum dicetak, rentang nomor, atau rentang tanggal, lalu bisa dicentang manual; posisi mulai (halaman, baris) default melanjutkan cetakan terakhir dan otomatis pindah halaman. Sandi: 01 setoran, 02 penarikan, 03 koreksi, 04 biaya administrasi, 05 tutup rekening, 06 autodebet keluar, 07 autodebet masuk; paraf = inisial petugas. Setelah dicetak, petugas mengonfirmasi agar baris ditandai (tabel `cetak_buku_tabungan`; cetak ulang tercatat sebagai riwayat). Posisi cetak (baris per halaman, jarak atas/kiri, tinggi baris, lebar kolom dalam mm) diatur di Pengaturan → Umum.
 
+**Ekspor data rekening** (tombol **Ekspor Excel** di daftar Rekening, `GET /rekening/ekspor`, permission `rekening.ekspor`, khusus bendahara): satu file `rekening_YYYY-MM-DD_HHmm.xlsx` (waktu aplikasi, WIB) berisi **semua** rekening yang cocok dengan pencarian dan filter jenis/status yang sedang tampil, tanpa batas halaman; tanpa filter berarti semua rekening termasuk yang ditutup. Kop: nama bank (Pengaturan), judul, waktu ekspor & petugas, filter. Kolom: No, Nomor rekening, Jenis rekening, Nama nasabah, No. nasabah, Jenis nasabah, NIS/NISN (untuk guru/karyawan berisi NIP dari kolom yang sama), Kelas, Status, Tanggal buka, Tanggal tutup, Saldo; lalu baris **Total** (jumlah rekening dan total saldo). NIK, alamat, No. HP, data lahir, dan data orang tua tidak pernah diekspor; untuk lembaga kolom NIS/NISN dan Kelas kosong. Saldo ditulis sebagai angka berformat rupiah dan tanggal sebagai tanggal Excel; semua teks disimpan sebagai teks (nomor rekening/NISN tetap dengan nol di depan, nama berawalan `=` tidak menjadi rumus). Saldo diambil dari kolom `rekening.saldo` (cache); bila angka harus pasti cocok dengan mutasi, jalankan `php artisan saldo:rekonsiliasi` dulu. Kueri pencarian & filter sama dengan daftar (`RekeningService::daftar()`), dibaca per 500 baris; respons `Cache-Control: no-store`. Setiap ekspor tercatat di Log Aktivitas (log `rekening`, event `ekspor`): petugas, filter jenis/status, apakah pencarian dipakai (teks pencariannya tidak disimpan karena bisa berisi nama/NIS), dan jumlah rekening.
+
+Batas: file dibuat langsung di request (tidak lewat antrean). Hasil ukur (SQLite, PHP 8.4): 2.000 rekening ±31 MB / 0,6 detik, 5.000 ±52 MB / 1,4 detik, 10.000 ±87 MB / 2,9 detik (memori naik ±7–9 MB per 1.000 rekening karena lembar Excel disimpan di memori sampai ditulis). Dengan `memory_limit` 128M dan `max_execution_time` 30 detik bawaan PHP, ekspor aman sampai ±10.000 rekening; di atas itu naikkan `memory_limit` atau pindahkan ekspor ke antrean.
+
 **Autodebet** (menu Tabungan → Autodebet, permission `autodebet.lihat`/`autodebet.kelola`): pindah buku terjadwal dari Tabungan Pelajar (rekening utama) ke rekening lain milik nasabah yang sama (Wisata, Wisuda, Foto Katalog, dll.). Nominal ditentukan nasabah lewat teller; periode mingguan (hari Senin–Minggu) atau bulanan (tanggal 1–28); target opsional. Autodebet diproses saat **sesi kas dibuka** untuk semua jadwal yang jatuh tempo s.d. tanggal transaksi (termasuk yang terlewat). Saldo kurang dicatat gagal lalu lanjut ke jadwal berikutnya; bila target tercapai, debet terakhir sebesar sisa target lalu status menjadi selesai. Transaksinya berjenis `pindah_keluar`/`pindah_masuk` (tidak memengaruhi kas fisik maupun laporan kas harian, jurnal D/K Simpanan) dan tidak bisa dikoreksi per baris; hentikan atau ubah autodebetnya.
 
 **Pinjaman** (menu Keuangan → Pinjaman, permission `pinjaman.lihat`/`pinjaman.akad`/`pinjaman.angsuran`/`pinjaman.batal`, teller & bendahara): pinjaman tunai untuk nasabah **guru/karyawan**, satu pinjaman berjalan per orang, tanpa denda. Saat akad, petugas mengisi pokok dan jangka waktu (bulan) lalu jadwal angsuran langsung dibuat: pokok per bulan = pokok ÷ tenor dibulatkan ke bawah (sisa pembagian di angsuran terakhir), jasa flat = pokok × persen jasa (dibulatkan ke rupiah), jatuh tempo = tanggal akad + n bulan. Plafon (`plafon_pinjaman`, 0 = tanpa batas), persen jasa per bulan (`jasa_pinjaman_persen`), dan tenor maksimal (`tenor_maksimal_pinjaman`) diatur di Pengaturan → Keuangan; persen jasa dibekukan per akad. Pencairan dan angsuran adalah uang fisik di tabel `transaksi` tanpa rekening (jenis `pinjaman_cair` nomor `PJ-`, `angsuran` nomor `AP-`), sehingga wajib sesi kas terbuka, masuk laporan kas harian, dan ditolak bila saldo kas kurang. Jurnal: pencairan D 1-201 Piutang pinjaman / K Kas; angsuran D Kas / K Piutang pinjaman (pokok) / K 4-102 Pendapatan jasa pinjaman (jasa). Angsuran dibayar berurutan (boleh beberapa sekaligus). Salah input diperbaiki dengan **batalkan pembayaran terakhir** atau **batalkan pinjaman** (hanya bila belum ada angsuran dibayar); keduanya membuat transaksi pembalik dan jurnal balik.
@@ -192,6 +196,17 @@ Setelah deploy (tidak ada migration baru):
    ```
    Setiap akun yang dihapus tercatat di Log Aktivitas (event `hapus_akun_ib_lembaga`). Rekening, saldo, transaksi, dan autodebet tidak disentuh; aman dijalankan ulang.
 3. Rekening lembaga yang berlebih dan autodebet lembaga di laporan diselesaikan teller secara manual sesuai keputusan sekolah. Jalankan `php artisan lembaga:periksa` lagi untuk memeriksa hasilnya.
+
+### Merilis ekspor rekening
+
+Setelah deploy (tidak ada migration baru):
+
+```bash
+php artisan permission:sync-modules          # izin baru rekening.ekspor, otomatis untuk bendahara
+php artisan config:cache && php artisan route:cache && php artisan view:cache
+```
+
+Tanpa `permission:sync-modules`, tombol **Ekspor Excel** tidak muncul dan `/rekening/ekspor` menjawab 403 untuk siapa pun. Teller tidak mendapat izin ini.
 
 ### IP klien
 
