@@ -60,12 +60,17 @@ class RekeningController extends Controller
         Gate::authorize('create', Rekening::class);
 
         $nasabah = $request->filled('nasabah')
-            ? Nasabah::query()->whereKey($request->string('nasabah'))->first(['id', 'nomor', 'nama', 'kelas', 'is_active'])
+            ? Nasabah::query()
+                ->withCount(['rekening as rekening_aktif' => fn ($q) => $q->where('status', Rekening::AKTIF)])
+                ->whereKey($request->string('nasabah'))
+                ->first(['id', 'nomor', 'nama', 'kelas', 'jenis', 'is_active'])
             : null;
 
         return Inertia::render('Rekening::Create', [
             'nasabah' => $nasabah,
             'jenisOptions' => $this->jenis->options(hanyaAktif: true),
+            // Nasabah lembaga hanya boleh membuka Tabungan Pelajar (lihat RekeningService::pastikanBolehBuka()).
+            'jenisLembaga' => JenisRekening::query()->aktif()->where('kode', JenisRekening::TABUNGAN)->value('id'),
             'setoranAwalMinimal' => app(PengaturanService::class)->uang('setoran_awal_minimal'),
         ]);
     }

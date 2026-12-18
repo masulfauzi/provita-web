@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { Head, Link, useForm } from '@inertiajs/vue3';
 import AutoComplete from 'primevue/autocomplete';
 import Button from 'primevue/button';
@@ -16,6 +16,8 @@ const props = defineProps({
     nasabah: { type: Object, default: null },
     jenisOptions: { type: Array, default: () => [] },
     setoranAwalMinimal: { type: String, default: '0.00' },
+    // id jenis Tabungan Pelajar: satu-satunya jenis untuk nasabah lembaga.
+    jenisLembaga: { type: String, default: null },
 });
 
 const { suggestions, search } = useSearch('/nasabah/cari');
@@ -29,6 +31,23 @@ const form = useForm({
 
 const labelNasabah = (n) => (n && typeof n === 'object' ? `${n.nama} (${n.nomor})` : n);
 const teksTerbilang = computed(() => (form.setoran_awal ? terbilang(form.setoran_awal) : ''));
+
+// Nasabah lembaga: hanya Tabungan Pelajar, dan hanya bila belum punya rekening aktif.
+const lembaga = computed(() => nasabahTerpilih.value?.jenis === 'lembaga');
+const lembagaSudahPunya = computed(() => lembaga.value && Number(nasabahTerpilih.value?.rekening_aktif) > 0);
+const opsiJenis = computed(() =>
+    lembaga.value ? props.jenisOptions.filter((o) => o.value === props.jenisLembaga) : props.jenisOptions,
+);
+
+watch(
+    opsiJenis,
+    (opsi) => {
+        if (!opsi.some((o) => o.value === form.jenis_rekening_id)) {
+            form.jenis_rekening_id = opsi[0]?.value ?? null;
+        }
+    },
+    { immediate: true },
+);
 
 function pilih(event) {
     form.nasabah_id = event.value.id;
@@ -49,6 +68,14 @@ function submit() {
 
     <Message v-if="nasabah && !nasabah.is_active" severity="warn" class="mb-4 max-w-2xl">
         Nasabah {{ nasabah.nama }} tidak aktif sehingga tidak dapat dibukakan rekening.
+    </Message>
+
+    <Message v-if="lembagaSudahPunya" severity="warn" class="mb-4 max-w-2xl">
+        {{ nasabahTerpilih.nama }} adalah nasabah lembaga dan sudah punya rekening aktif. Nasabah lembaga hanya boleh
+        punya satu rekening aktif; tutup dulu rekening tersebut untuk membuka yang baru.
+    </Message>
+    <Message v-else-if="lembaga && !jenisLembaga" severity="warn" class="mb-4 max-w-2xl">
+        Nasabah lembaga hanya bisa membuka Tabungan Pelajar, tetapi jenis rekening tersebut sedang tidak aktif.
     </Message>
 
     <form class="card flex max-w-2xl flex-col gap-5" @submit.prevent="submit">
@@ -86,12 +113,13 @@ function submit() {
             <Select
                 v-model="form.jenis_rekening_id"
                 input-id="jenis_rekening_id"
-                :options="jenisOptions"
+                :options="opsiJenis"
                 option-label="label"
                 option-value="value"
                 placeholder="Pilih jenis rekening"
                 :invalid="!!form.errors.jenis_rekening_id"
             />
+            <small v-if="lembaga" class="text-muted-color">Nasabah lembaga hanya bisa membuka Tabungan Pelajar.</small>
             <FieldError :message="form.errors.jenis_rekening_id" />
         </div>
 
@@ -118,7 +146,7 @@ function submit() {
                 label="Buka rekening"
                 icon="pi pi-check"
                 :loading="form.processing"
-                :disabled="!form.nasabah_id"
+                :disabled="!form.nasabah_id || lembagaSudahPunya || !form.jenis_rekening_id"
             />
             <Link :href="nasabah ? `/nasabah/${nasabah.id}` : '/rekening'">
                 <Button label="Batal" severity="secondary" text />

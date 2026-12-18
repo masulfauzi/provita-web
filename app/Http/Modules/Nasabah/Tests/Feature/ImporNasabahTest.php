@@ -46,7 +46,7 @@ function dataUji(): array
         [null, 318, null, 'Pak Guru Uji', 1000000, 'guru', 'Tabungan Pelajar'],                                   // 7
         [null, 42750, null, 'Kas Kelas XI AKL 3', 3025000, 'lembaga', 'Tabungan Pelajar'],                        // 8
         [null, 42751, null, 'KAS KELAS XI AKL 3', 5000, 'lembaga', 'Tabungan Pelajar'],                           // 9 nama sama
-        [null, 42977, null, 'OSIS Katalog', 700000, 'lembaga', 'Tabungan Katalog'],                               // 10 alias
+        [null, 42977, null, 'Bu Rina Katalog', 700000, 'karyawan', 'Tabungan Katalog'],                           // 10 alias
     ];
 }
 
@@ -136,6 +136,7 @@ it('melaporkan error per baris dan tidak menyimpan apa pun', function () {
         ['X AKL 1', 25004, '0012345604', 'Eko', 1000, 'Alumni', 'Tabungan Pelajar'],      // jenis nasabah
         ['X AKL 1', 25005, '0012345605', 'Fajar', 1000, 'Siswa', 'Tabungan Haji'],        // jenis rekening
         ['X AKL 1', 25006, null, 'Gita', 1000, 'Siswa', 'Tabungan Pelajar'],              // siswa tanpa NISN
+        [null, 25007, null, 'OSIS', 1000, 'Lembaga', 'Tabungan Wisata'],                  // lembaga bukan Pelajar
     ]);
 
     $this->actingAs($this->bendahara)->post('/nasabah/impor/periksa', ['file' => $file, 'tanggal' => '2026-10-30']);
@@ -147,11 +148,12 @@ it('melaporkan error per baris dan tidak menyimpan apa pun', function () {
             ['baris' => 5, 'pesan' => 'Jenis nasabah "Alumni" tidak dikenal (siswa, guru, karyawan, lembaga).'],
             ['baris' => 6, 'pesan' => 'Jenis rekening "Tabungan Haji" tidak ada di sistem.'],
             ['baris' => 7, 'pesan' => 'Siswa wajib punya NISN.'],
+            ['baris' => 8, 'pesan' => 'Nasabah lembaga hanya bisa punya rekening Tabungan Pelajar, bukan Tabungan Wisata.'],
         ]));
 
     $this->actingAs($this->bendahara)
         ->post('/nasabah/impor', ['file' => $file, 'tanggal' => '2026-10-30'])
-        ->assertSessionHasErrors(['file' => 'File masih berisi 5 error. Perbaiki lalu periksa ulang.']);
+        ->assertSessionHasErrors(['file' => 'File masih berisi 6 error. Perbaiki lalu periksa ulang.']);
 
     expect(Nasabah::count())->toBe(0)->and(Rekening::count())->toBe(0);
 });

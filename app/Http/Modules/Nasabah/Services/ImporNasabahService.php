@@ -79,6 +79,14 @@ class ImporNasabahService
                 continue;
             }
 
+            // Sama dengan RekeningService::pastikanBolehBuka(): lembaga hanya Tabungan Pelajar. Satu
+            // baris lembaga selalu menjadi satu nasabah, jadi batas satu rekening aktif terpenuhi.
+            if ($jenis === Nasabah::LEMBAGA && $rekening->kode !== JenisRekening::TABUNGAN) {
+                $salah("Nasabah lembaga hanya bisa punya rekening Tabungan Pelajar, bukan {$rekening->nama}.");
+
+                continue;
+            }
+
             if (($data['nama_nasabah'] ?? '') === '') {
                 $salah('Nama nasabah kosong.');
 

@@ -87,6 +87,10 @@ class RekeningService
             throw ValidationException::withMessages(['jenis_rekening_id' => "Jenis rekening {$jenis->nama} tidak aktif."]);
         }
 
+        // Pemeriksaan awal agar pesan muncul sebelum setoran diperiksa; penentunya tetap di dalam
+        // transaksi setelah baris nasabah dikunci.
+        $this->pastikanBolehBuka($nasabah, $jenis);
+
         $minimal = $this->pengaturan->uang('setoran_awal_minimal');
 
         if (Money::compare($setoranAwal, $minimal) < 0 || ! Money::isPositive($setoranAwal)) {
@@ -102,6 +106,11 @@ class RekeningService
         for ($percobaan = 1; ; $percobaan++) {
             try {
                 return DB::transaction(function () use ($nasabah, $jenis, $dasar, $setoranAwal, $user) {
+                    // Baris nasabah dikunci lebih dulu: dua permintaan bersamaan untuk lembaga yang
+                    // sama berjalan bergantian, sehingga yang kedua melihat rekening yang pertama.
+                    $terkini = $this->kunciNasabah($nasabah);
+                    $this->pastikanBolehBuka($terkini, $jenis);
+
                     $rekening = Rekening::create([
                         'nomor' => $this->nomorBerikutnya($jenis, $nasabah, $dasar),
                         'nasabah_id' => $nasabah->id,
@@ -121,6 +130,74 @@ class RekeningService
                 }
             }
         }
+    }
+
+    /**
+     * Aturan nasabah lembaga: hanya boleh punya satu rekening aktif, dan jenisnya Tabungan Pelajar
+     * (kode `tabungan`). Setelah rekening itu ditutup, lembaga boleh membuka lagi.
+     *
+     * @throws ValidationException
+     */
+    public function pastikanBolehBuka(Nasabah $nasabah, JenisRekening $jenis): void
+    {
+        if (! $nasabah->isLembaga()) {
+            return;
+        }
+
+        if ($jenis->kode !== JenisRekening::TABUNGAN) {
+            throw ValidationException::withMessages([
+                'jenis_rekening_id' => 'Nasabah lembaga hanya bisa membuka rekening Tabungan Pelajar.',
+            ]);
+        }
+
+        $aktif = $this->rekeningAktifLembaga($nasabah);
+
+        if ($aktif !== null) {
+            throw ValidationException::withMessages([
+                'nasabah_id' => "{$nasabah->nama} sudah punya rekening aktif {$aktif}. Nasabah lembaga hanya boleh punya satu rekening aktif; tutup dulu rekening tersebut untuk membuka yang baru.",
+            ]);
+        }
+    }
+
+    /**
+     * Nomor rekening aktif milik nasabah (yang pertama), atau null. Dipakai untuk aturan lembaga.
+     */
+    public function rekeningAktifLembaga(Nasabah $nasabah): ?string
+    {
+        return Rekening::query()
+            ->where('nasabah_id', $nasabah->id)
+            ->where('status', Rekening::AKTIF)
+            ->orderBy('nomor')
+            ->value('nomor');
+    }
+
+    /**
+     * Pelanggaran aturan lembaga pada rekening yang sudah ada (untuk perubahan jenis nasabah
+     * menjadi lembaga), atau null bila tidak ada.
+     */
+    public function pelanggaranLembaga(Nasabah $nasabah): ?string
+    {
+        $aktif = Rekening::query()
+            ->with('jenisRekening:id,kode,nama')
+            ->where('nasabah_id', $nasabah->id)
+            ->where('status', Rekening::AKTIF)
+            ->get(['id', 'nomor', 'jenis_rekening_id']);
+
+        $lain = $aktif->first(fn (Rekening $r) => $r->jenisRekening?->kode !== JenisRekening::TABUNGAN);
+
+        return match (true) {
+            $lain !== null => "Nasabah masih punya rekening aktif {$lain->nomor} ({$lain->jenisRekening?->nama}). Nasabah lembaga hanya boleh punya rekening Tabungan Pelajar.",
+            $aktif->count() > 1 => "Nasabah punya {$aktif->count()} rekening aktif. Nasabah lembaga hanya boleh punya satu rekening aktif.",
+            default => null,
+        };
+    }
+
+    /**
+     * Kunci baris nasabah (di dalam transaksi) dan kembalikan datanya yang terbaru.
+     */
+    protected function kunciNasabah(Nasabah $nasabah): Nasabah
+    {
+        return Nasabah::query()->whereKey($nasabah->id)->lockForUpdate()->first() ?? $nasabah;
     }
 
     /**
