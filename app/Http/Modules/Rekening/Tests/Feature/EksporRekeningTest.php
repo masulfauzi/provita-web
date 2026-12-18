@@ -224,13 +224,16 @@ it('ekspor tercatat di log aktivitas tanpa data pribadi', function () {
 
     expect($log->causer_id)->toBe($this->bendahara->id)
         ->and($log->description)->toBe('Ekspor data rekening ke Excel (1 rekening)')
-        ->and($log->properties->all())->toBe([
+        // toEqual: kolom JSON MySQL tidak menjaga urutan kunci.
+        ->and($log->properties->all())->toEqual([
             'format' => 'xlsx',
             'pencarian' => true,
             'jenis_rekening' => 'Tabungan Wisata',
             'status' => 'aktif',
             'jumlah_rekening' => 1,
         ])
+        ->and($log->properties['pencarian'])->toBeTrue()
+        ->and($log->properties['jumlah_rekening'])->toBe(1)
         ->and(json_encode($log->toArray()))->not->toContain('Budi')->not->toContain('0012345678');
 });
 
