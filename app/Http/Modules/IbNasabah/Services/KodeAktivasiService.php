@@ -98,6 +98,16 @@ class KodeAktivasiService
     }
 
     /**
+     * Hapus semua kode nasabah, termasuk yang sudah dipakai (pembersihan data lembaga).
+     *
+     * @return int jumlah baris yang dihapus
+     */
+    public function hapusSemua(string $nasabahId): int
+    {
+        return KodeAktivasi::query()->where('nasabah_id', $nasabahId)->delete();
+    }
+
+    /**
      * Terbitkan satu kode. Kode lama yang masih berlaku hanya diganti bila `$ganti`.
      *
      * @param  Closure(Collection<int, array<string, mixed>>): string  $buatPdf

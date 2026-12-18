@@ -225,12 +225,44 @@ class AkunNasabahService
     }
 
     /**
+     * Pembersihan akun IB nasabah lembaga (`lembaga:periksa --hapus-akun-ib`): akun, semua token,
+     * dan semua kode aktivasinya dihapus lewat jalur yang sama dengan reset petugas, dengan satu
+     * catatan Log Aktivitas per akun. Rekening, saldo, dan transaksi tidak disentuh. Nasabah yang
+     * bukan lembaga dilewati. Mengembalikan [akun terhapus, kode terhapus].
+     *
+     * @return array{0: bool, 1: int}
+     */
+    public function hapusAkunLembaga(Nasabah $nasabah): array
+    {
+        return DB::transaction(function () use ($nasabah) {
+            $terkini = Nasabah::query()->whereKey($nasabah->id)->lockForUpdate()->first();
+
+            if (! $terkini?->isLembaga()) {
+                return [false, 0];
+            }
+
+            $akun = $terkini->akunIb()->lockForUpdate()->first();
+            $dihapus = $this->hapusBesertaToken($akun, null, 'hapus_akun_ib_lembaga', 'Akun Internet Banking nasabah lembaga dihapus (lembaga:periksa --hapus-akun-ib)');
+            // Termasuk kode yang sudah dipakai, agar tidak ada sisa data IB lembaga.
+            $kode = $this->kode->hapusSemua($terkini->id);
+
+            if (! $dihapus && $kode > 0) {
+                activity('nasabah')->performedOn($terkini)->event('hapus_kode_aktivasi_lembaga')
+                    ->withProperties(['nasabah' => $terkini->nomor, 'kode' => $kode])
+                    ->log('Kode aktivasi Internet Banking nasabah lembaga dihapus (lembaga:periksa --hapus-akun-ib)');
+            }
+
+            return [$dihapus, $kode];
+        });
+    }
+
+    /**
      * Hapus akun (baris sudah dikunci pemanggil) beserta semua tokennya dan catat di log nasabah.
      * Sesi web berakhir karena akunnya tidak ada lagi; riwayat login ikut terhapus (cascade).
      *
      * @param  array<string, mixed>  $properti
      */
-    protected function hapusBesertaToken(?AkunNasabah $akun, User|AkunNasabah $penyebab, string $event, string $pesan, array $properti = []): bool
+    protected function hapusBesertaToken(?AkunNasabah $akun, User|AkunNasabah|null $penyebab, string $event, string $pesan, array $properti = []): bool
     {
         if (! $akun) {
             return false;
