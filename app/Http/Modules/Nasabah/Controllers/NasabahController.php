@@ -110,7 +110,8 @@ class NasabahController extends Controller
                 ->orderBy('nomor')
                 ->get(['id', 'nomor', 'jenis_rekening_id', 'saldo', 'status', 'tanggal_buka', 'tanggal_tutup']),
             'akunIb' => $this->statusAkunIb($nasabah),
-            'kodeAktivasi' => $request->user()->can('nasabah.kode_aktivasi') ? $kode->status($nasabah) : null,
+            // Lembaga tidak bisa memakai Internet Banking, jadi tidak ada kode aktivasi.
+            'kodeAktivasi' => ! $nasabah->isLembaga() && $request->user()->can('nasabah.kode_aktivasi') ? $kode->status($nasabah) : null,
             'kodeWajib' => $kode->wajib(),
             ...$this->options(),
         ]);
@@ -183,6 +184,11 @@ class NasabahController extends Controller
     {
         if (! $akun->resetAkun($nasabah, $request->user())) {
             return back()->with('error', "{$nasabah->nama} belum mengaktivasi Internet Banking.");
+        }
+
+        if ($nasabah->isLembaga()) {
+            return redirect()->route('nasabah.show', $nasabah)
+                ->with('success', "Akun Internet Banking lama {$nasabah->nama} dihapus. Internet Banking tidak tersedia untuk nasabah lembaga.");
         }
 
         return redirect()->route('nasabah.show', $nasabah)

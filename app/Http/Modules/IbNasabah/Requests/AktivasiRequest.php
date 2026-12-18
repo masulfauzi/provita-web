@@ -31,7 +31,8 @@ class AktivasiRequest extends SimpanProfilRequest
         $this->kodeId = $hasil['kode_id'];
         $this->nasabahAktivasi = Nasabah::query()->whereKey($hasil['nasabah_id'])->where('is_active', true)->first();
 
-        if ($this->nasabahAktivasi === null) {
+        // Lembaga tidak bisa memakai IB, termasuk bila jenisnya diubah setelah langkah 1.
+        if ($this->nasabahAktivasi === null || $this->nasabahAktivasi->isLembaga()) {
             return false;
         }
 

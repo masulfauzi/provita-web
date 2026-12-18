@@ -3,6 +3,7 @@
 namespace App\Http\Modules\IbNasabah\Controllers;
 
 use App\Http\Controllers\Controller;
+use App\Http\Modules\IbNasabah\Exceptions\AktivasiTidakTersedia;
 use App\Http\Modules\IbNasabah\Exceptions\KodeAktivasiTidakBerlaku;
 use App\Http\Modules\IbNasabah\Requests\AktivasiRequest;
 use App\Http\Modules\IbNasabah\Services\AkunNasabahService;
@@ -20,7 +21,8 @@ use SensitiveParameter;
 
 /**
  * Aktivasi Internet Banking oleh nasabah sendiri:
- *  1. POST /aktivasi/cek  — NISN (siswa) / No. nasabah (guru, lembaga) + nomor rekening.
+ *  1. POST /aktivasi/cek  — NISN (siswa) / No. nasabah (guru, karyawan) + nomor rekening. Nasabah
+ *     lembaga tidak bisa memakai Internet Banking: dijawab 422 PESAN_LEMBAGA setelah datanya cocok.
  *  2. POST /aktivasi      — data pribadi + No. HP (ID login) + password, dalam sesi yang sama (web)
  *     atau dengan `aktivasi_token` dari langkah 1 (aplikasi mobile tanpa sesi).
  * Bila IB_KODE_AKTIVASI_WAJIB menyala, langkah 1 juga meminta `kode_aktivasi` dari teller.
@@ -37,6 +39,8 @@ class AktivasiNasabahController extends Controller
     public const PESAN_GAGAL_KODE = 'Data aktivasi tidak cocok. Periksa NISN/No. nasabah, nomor rekening, dan kode aktivasi.';
 
     public const PESAN_KODE_KOSONG = 'Kode aktivasi wajib diisi. Minta kode ke teller Bank Mini.';
+
+    public const PESAN_LEMBAGA = 'Internet Banking dan aplikasi mobile tidak tersedia untuk nasabah lembaga. Hubungi teller Bank Mini.';
 
     public function __construct(
         protected AkunNasabahService $akun,
@@ -86,6 +90,17 @@ class AktivasiNasabahController extends Controller
 
         $batas->lupakan();
 
+        // Hanya setelah identitas, rekening (dan kode, bila wajib) cocok, sehingga penebak tidak
+        // mendapat informasi apa pun; percobaannya diperlakukan sama dengan verifikasi berhasil.
+        if ($nasabah->isLembaga()) {
+            $this->verifikasi->lupakanSesi($request);
+
+            return response()->json([
+                'message' => self::PESAN_LEMBAGA,
+                'errors' => ['identitas' => [self::PESAN_LEMBAGA]],
+            ], 422);
+        }
+
         if ($sudahAktif) {
             return $this->sudahAktivasi();
         }
@@ -105,7 +120,7 @@ class AktivasiNasabahController extends Controller
 
         try {
             $akun = $this->akun->aktivasi($request->nasabah(), $data, $request->kodeId());
-        } catch (KodeAktivasiTidakBerlaku) {
+        } catch (KodeAktivasiTidakBerlaku|AktivasiTidakTersedia) {
             $request->tolakVerifikasi();
         }
 

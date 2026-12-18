@@ -2,6 +2,7 @@
 
 namespace App\Http\Modules\IbNasabah\Services;
 
+use App\Http\Modules\IbNasabah\Exceptions\AktivasiTidakTersedia;
 use App\Http\Modules\IbNasabah\Exceptions\KodeAktivasiTidakBerlaku;
 use App\Http\Modules\IbNasabah\Models\AkunNasabah;
 use App\Http\Modules\IbNasabah\Models\LoginNasabah;
@@ -90,11 +91,17 @@ class AkunNasabahService
      * @param  string|null  $kodeId  kode aktivasi yang diverifikasi di langkah 1
      *
      * @throws KodeAktivasiTidakBerlaku
+     * @throws AktivasiTidakTersedia nasabah lembaga atau tidak aktif lagi
      */
     public function aktivasi(Nasabah $nasabah, array $data, ?string $kodeId = null): ?AkunNasabah
     {
         return DB::transaction(function () use ($nasabah, $data, $kodeId) {
-            Nasabah::query()->whereKey($nasabah->id)->lockForUpdate()->first();
+            $terkini = Nasabah::query()->whereKey($nasabah->id)->lockForUpdate()->first();
+
+            // Diperiksa ulang setelah dikunci: jenis bisa diubah menjadi lembaga di antara langkah.
+            if (! $terkini?->is_active || $terkini->isLembaga()) {
+                throw new AktivasiTidakTersedia;
+            }
 
             if ($nasabah->akunIb()->exists()) {
                 return null;

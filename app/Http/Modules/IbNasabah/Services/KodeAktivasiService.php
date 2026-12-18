@@ -264,6 +264,7 @@ class KodeAktivasiService
         $pesan = match (true) {
             $jumlah !== null && $nasabah->count() !== $jumlah,
             $nasabah->contains(fn (Nasabah $n) => ! $n->is_active) => 'Kode aktivasi hanya untuk nasabah aktif. Muat ulang halaman.',
+            $nasabah->contains(fn (Nasabah $n) => $n->isLembaga()) => 'Internet Banking dan aplikasi mobile tidak tersedia untuk nasabah lembaga, jadi kode aktivasi tidak bisa diterbitkan.',
             Nasabah::query()->whereKey($id)->whereHas('akunIb')->exists() => 'Nasabah sudah mengaktivasi Internet Banking. Muat ulang halaman.',
             ! $ganti && KodeAktivasi::query()->whereIn('nasabah_id', $id)->berlaku()->exists() => 'Masih ada kode yang berlaku. Konfirmasi dulu untuk menggantinya.',
             default => null,

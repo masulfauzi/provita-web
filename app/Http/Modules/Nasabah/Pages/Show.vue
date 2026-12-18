@@ -60,7 +60,7 @@ const rincian = computed(() => [
     ['Keterangan', props.item.keterangan],
 ]);
 
-// Identitas aktivasi IB: NISN untuk siswa, nomor nasabah untuk guru/karyawan/lembaga.
+// Identitas aktivasi IB: NISN untuk siswa, nomor nasabah untuk guru/karyawan. Lembaga tidak bisa memakai IB.
 const identitasAktivasi = computed(() =>
     isSiswa.value && props.item.nisn ? ['NISN', props.item.nisn] : ['No. nasabah', props.item.nomor],
 );
@@ -68,7 +68,9 @@ const identitasAktivasi = computed(() =>
 function resetAkunIb() {
     confirm.require({
         header: 'Reset akun Internet Banking',
-        message: `Akun Internet Banking ${props.item.nama} dihapus dan semua sesinya berakhir. Nasabah harus aktivasi ulang dengan ${identitasAktivasi.value[0]} + nomor rekening${props.kodeWajib ? ' + kode aktivasi baru dari teller' : ''}, lalu membuat No. HP dan password baru. Lanjutkan?`,
+        message: isLembaga.value
+            ? `Akun Internet Banking lama ${props.item.nama} dihapus beserta semua sesi dan tokennya. Nasabah lembaga tidak bisa aktivasi ulang. Lanjutkan?`
+            : `Akun Internet Banking ${props.item.nama} dihapus dan semua sesinya berakhir. Nasabah harus aktivasi ulang dengan ${identitasAktivasi.value[0]} + nomor rekening${props.kodeWajib ? ' + kode aktivasi baru dari teller' : ''}, lalu membuat No. HP dan password baru. Lanjutkan?`,
         icon: 'pi pi-refresh',
         rejectProps: { label: 'Batal', severity: 'secondary', text: true },
         acceptProps: { label: 'Ya, reset', severity: 'warn' },
@@ -134,7 +136,17 @@ function toggleActive() {
         <div class="flex flex-wrap items-center justify-between gap-3">
             <div>
                 <h2 class="text-lg font-semibold">Internet Banking</h2>
-                <template v-if="!akunIb">
+                <template v-if="isLembaga">
+                    <Tag value="Tidak tersedia untuk lembaga" severity="secondary" class="mt-1" />
+                    <p class="mt-2 text-sm text-muted-color">
+                        Internet Banking dan aplikasi mobile tidak tersedia untuk nasabah lembaga.
+                        <template v-if="akunIb">
+                            Akun lama (No. HP <span class="font-mono">{{ akunIb.no_hp }}</span
+                            >) tidak bisa dipakai login; reset akun IB untuk menghapusnya.
+                        </template>
+                    </p>
+                </template>
+                <template v-else-if="!akunIb">
                     <Tag value="Belum aktivasi" severity="secondary" class="mt-1" />
                     <p class="mt-2 text-sm text-muted-color">
                         Nasabah mengaktivasi sendiri di aplikasi Internet Banking dengan
@@ -173,7 +185,11 @@ function toggleActive() {
                 @click="resetAkunIb"
             />
         </div>
-        <KodeAktivasi v-if="kodeAktivasi && !akunIb && item.is_active" :nasabah="item" :status="kodeAktivasi" />
+        <KodeAktivasi
+            v-if="kodeAktivasi && !akunIb && item.is_active && !isLembaga"
+            :nasabah="item"
+            :status="kodeAktivasi"
+        />
     </div>
 
     <div v-if="can('rekening.lihat')" class="card mt-5 max-w-3xl">

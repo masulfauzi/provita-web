@@ -74,7 +74,7 @@ it('siswa: cek NISN + rekening, lengkapi data, lalu login dengan No. HP', functi
         ->assertJsonPath('data.no_hp', '081311112222');
 });
 
-it('guru dan lembaga aktivasi dengan No. nasabah (awalan NSB- boleh tidak ditulis), tanpa data wali', function (string $jenis) {
+it('guru dan karyawan aktivasi dengan No. nasabah (awalan NSB- boleh tidak ditulis), tanpa data wali', function (string $jenis) {
     $nasabah = Nasabah::factory()->create(['nomor' => 'NSB-000777', 'jenis' => $jenis, 'nis' => null, 'nisn' => null, 'kelas' => null]);
     Rekening::factory()->create(['nasabah_id' => $nasabah->id, 'nomor' => '9900000001']);
 
@@ -89,7 +89,7 @@ it('guru dan lembaga aktivasi dengan No. nasabah (awalan NSB- boleh tidak dituli
         ->assertCreated();
 
     expect($nasabah->akunIb()->exists())->toBeTrue();
-})->with(['guru', 'lembaga']);
+})->with(['guru', 'karyawan']);
 
 it('data tidak cocok dijawab dengan pesan yang sama', function () {
     $lain = Nasabah::factory()->create();

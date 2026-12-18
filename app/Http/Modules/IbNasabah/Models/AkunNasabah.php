@@ -80,11 +80,15 @@ class AkunNasabah extends Authenticatable
     }
 
     /**
-     * Akun dan nasabahnya sama-sama aktif.
+     * Akun dan nasabahnya sama-sama aktif, dan nasabahnya bukan lembaga (Internet Banking dan
+     * aplikasi mobile tidak tersedia untuk lembaga). Diperiksa di setiap request, jadi sesi dan
+     * token lembaga yang sudah ada langsung ditolak.
      */
     public function bisaLogin(): bool
     {
-        return $this->is_active && (bool) $this->nasabah?->is_active;
+        $nasabah = $this->nasabah;
+
+        return $this->is_active && (bool) $nasabah?->is_active && ! $nasabah->isLembaga();
     }
 
     /**
