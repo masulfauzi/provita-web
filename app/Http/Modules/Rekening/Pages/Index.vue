@@ -1,5 +1,5 @@
 <script setup>
-import { reactive, ref, watch } from 'vue';
+import { computed, reactive, ref, watch } from 'vue';
 import { Head, Link, router } from '@inertiajs/vue3';
 import { watchDebounced } from '@vueuse/core';
 import Button from 'primevue/button';
@@ -49,6 +49,21 @@ function reload(params = {}) {
 
 watchDebounced(search, () => reload({ page: 1 }), { debounce: 400 });
 watch(filter, () => reload({ page: 1 }));
+
+// Ekspor memakai pencarian & filter yang sedang ditampilkan daftar (props dari server), semua halaman.
+const urlEkspor = computed(() => {
+    const params = new URLSearchParams();
+
+    for (const key of ['search', 'jenis_rekening_id', 'status']) {
+        if (props.filters[key]) {
+            params.set(key, props.filters[key]);
+        }
+    }
+
+    const query = params.toString();
+
+    return query ? `/rekening/ekspor?${query}` : '/rekening/ekspor';
+});
 
 function onPage(event) {
     reload({ page: event.page + 1, per_page: event.rows });
@@ -102,6 +117,14 @@ function onPage(event) {
                         placeholder="Semua status"
                         show-clear
                     />
+                    <a
+                        v-if="can('rekening.ekspor')"
+                        :href="urlEkspor"
+                        class="ml-auto"
+                        title="Unduh semua rekening sesuai pencarian dan filter (semua halaman)"
+                    >
+                        <Button label="Ekspor Excel" icon="pi pi-file-excel" severity="success" outlined />
+                    </a>
                 </div>
             </template>
             <template #empty>Belum ada rekening.</template>
