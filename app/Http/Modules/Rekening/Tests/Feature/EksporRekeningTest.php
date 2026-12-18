@@ -15,6 +15,7 @@ use PhpOffice\PhpSpreadsheet\IOFactory;
 use PhpOffice\PhpSpreadsheet\Shared\Date;
 use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
 use Spatie\Activitylog\Models\Activity;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 /*
 | Ekspor Excel daftar rekening (GET /rekening/ekspor, izin rekening.ekspor, khusus bendahara).
@@ -48,7 +49,16 @@ beforeEach(function () {
 
 function unduhEkspor(array $query = [], $user = null): TestResponse
 {
-    return test()->actingAs($user ?? test()->bendahara)->get('/rekening/ekspor?'.http_build_query($query));
+    $response = test()->actingAs($user ?? test()->bendahara)->get('/rekening/ekspor?'.http_build_query($query));
+
+    // Di aplikasi file sementara dihapus setelah dikirim (deleteFileAfterSend); di test tidak
+    // pernah dikirim, jadi dihapus di akhir test.
+    if ($response->baseResponse instanceof BinaryFileResponse) {
+        $path = $response->baseResponse->getFile()->getPathname();
+        test()->beforeApplicationDestroyed(fn () => @unlink($path));
+    }
+
+    return $response;
 }
 
 function bacaEkspor(TestResponse $response): Worksheet
