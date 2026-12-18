@@ -1,12 +1,12 @@
 openapi: 3.1.0
 info:
   title: API Internet Banking Bank Provita
-  version: 2.2.0
+  version: 2.3.0
   description: |
     API **hanya baca** untuk aplikasi Internet Banking nasabah (web `provita-ib` dan aplikasi mobile) Bank Mini SMKN 2 Semarang.
 
     ## Alur nasabah
-    1. **Aktivasi (sekali):** `POST /nasabah/aktivasi/cek` (NISN untuk siswa / No. nasabah untuk guru & lembaga
+    1. **Aktivasi (sekali):** `POST /nasabah/aktivasi/cek` (NISN untuk siswa / No. nasabah untuk guru & karyawan
        + nomor rekening + kode aktivasi dari teller bila diwajibkan) → `POST /nasabah/aktivasi` (data pribadi + No. HP + password). Tidak ada password dari teller.
     2. **Login:** `POST /nasabah/login` dengan **No. HP + password**.
     3. Rekening, mutasi, profil, ganti password, ganti No. HP.
@@ -14,12 +14,16 @@ info:
 
     Lupa password atau kehilangan No. HP: teller menekan **Reset akun IB**, lalu nasabah aktivasi ulang.
 
+    **Nasabah lembaga** (OSIS, koperasi, kas kelas, dll.) tidak bisa memakai Internet Banking maupun aplikasi mobile:
+    `aktivasi/cek` dijawab `422` dengan pesan khusus (hanya setelah datanya cocok), login dijawab sama dengan password
+    salah, dan sesi/token lembaga yang sudah ada ditolak `401`.
+
     ## Autentikasi aplikasi mobile (Bearer token)
     1. `POST /nasabah/token` dengan No. HP, password, dan `device_name` → `data.token` (berlaku 30 hari).
     2. Kirim `Authorization: Bearer <token>` di setiap permintaan. Tanpa cookie, CSRF, maupun header `Origin`.
     3. `DELETE /nasabah/token` (atau `POST /nasabah/logout`) mencabut token itu saja.
 
-    Token ditolak (`401`) bila kedaluwarsa, dicabut, akun/nasabah dinonaktifkan, akun dihapus/direset teller, atau password diganti
+    Token ditolak (`401`) bila kedaluwarsa, dicabut, akun/nasabah dinonaktifkan, nasabahnya lembaga, akun dihapus/direset teller, atau password diganti
     dari perangkat lain. Token petugas tidak berlaku di sini, dan token nasabah tidak berlaku di API petugas.
 
     ## Autentikasi web (Laravel Sanctum mode SPA)
@@ -83,7 +87,10 @@ paths:
       operationId: cekAktivasi
       summary: 'Aktivasi langkah 1: verifikasi NISN / No. nasabah + nomor rekening'
       description: |
-        - Siswa mengisi **NISN**; guru, karyawan, dan lembaga mengisi **No. nasabah** (`NSB-000123`, awalan `NSB-` boleh tidak ditulis).
+        - Siswa mengisi **NISN**; guru dan karyawan mengisi **No. nasabah** (`NSB-000123`, awalan `NSB-` boleh tidak ditulis).
+        - **Nasabah lembaga** tidak bisa aktivasi: bila identitas, rekening, dan kode (saat wajib) cocok, dijawab `422`
+          `errors.identitas` "Internet Banking dan aplikasi mobile tidak tersedia untuk nasabah lembaga. Hubungi teller Bank Mini." tanpa `sisa_percobaan`, termasuk lembaga yang masih punya akun lama (bukan `409`).
+          Bila ada yang tidak cocok, jawabannya sama dengan nasabah lain. Respons ini menghapus hitungan gagal, seperti verifikasi berhasil.
         - `no_rekening` boleh **salah satu** rekening milik nasabah yang belum ditutup.
         - Data tidak cocok, rekening milik orang lain/ditutup, maupun nasabah nonaktif dijawab dengan pesan yang sama.
           Maksimal **5 kali gagal per menit per identitas + IP**.
@@ -103,7 +110,7 @@ paths:
               type: object
               required: [identitas, no_rekening]
               properties:
-                identitas: { type: string, maxLength: 50, description: NISN (siswa) atau No. nasabah (guru/karyawan/lembaga)., example: '0090025039' }
+                identitas: { type: string, maxLength: 50, description: NISN (siswa) atau No. nasabah (guru/karyawan)., example: '0090025039' }
                 no_rekening: { type: string, maxLength: 50, example: '25039' }
                 kode_aktivasi:
                   type: [string, 'null']
@@ -127,10 +134,13 @@ paths:
               example: { message: Akun sudah diaktivasi. Silakan masuk dengan No. HP dan password. Lupa password atau ganti No. HP? Hubungi teller., kode: SUDAH_AKTIVASI }
         '419': { $ref: '#/components/responses/SesiTidakTersedia' }
         '422':
-          description: Data tidak cocok (pesan selalu sama) atau isian kosong.
+          description: Data tidak cocok (pesan selalu sama, dengan `sisa_percobaan`), isian kosong, atau nasabah lembaga.
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/PercobaanGagal' }
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/PercobaanGagal'
+                  - $ref: '#/components/schemas/ValidasiError'
               examples:
                 tidakCocok:
                   summary: Data tidak cocok (kode belum wajib)
@@ -149,6 +159,11 @@ paths:
                   value:
                     message: Kode aktivasi wajib diisi. Minta kode ke teller Bank Mini.
                     errors: { kode_aktivasi: [Kode aktivasi wajib diisi. Minta kode ke teller Bank Mini.] }
+                lembaga:
+                  summary: Data cocok, tetapi nasabahnya lembaga
+                  value:
+                    message: Internet Banking dan aplikasi mobile tidak tersedia untuk nasabah lembaga. Hubungi teller Bank Mini.
+                    errors: { identitas: [Internet Banking dan aplikasi mobile tidak tersedia untuk nasabah lembaga. Hubungi teller Bank Mini.] }
         '429':
           description: Terlalu banyak percobaan gagal.
           headers:
@@ -200,7 +215,7 @@ paths:
                 message: Aktivasi berhasil. Silakan masuk menggunakan No. HP dan password Anda.
                 data: { no_hp: '081311112222' }
         '403':
-          description: Belum verifikasi langkah 1, sudah lewat 15 menit, `aktivasi_token` salah/sudah dipakai, atau kode aktivasinya diganti/kedaluwarsa setelah langkah 1. Kembali ke langkah 1.
+          description: Belum verifikasi langkah 1, sudah lewat 15 menit, `aktivasi_token` salah/sudah dipakai, kode aktivasinya diganti/kedaluwarsa setelah langkah 1, atau nasabahnya menjadi lembaga. Kembali ke langkah 1.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorBerkode' }
@@ -247,7 +262,7 @@ paths:
       summary: Login nasabah
       description: |
         Login dengan **No. HP yang didaftarkan saat aktivasi** + password. NIS/NISN/nomor rekening tidak diterima.
-        No. HP tidak dikenal, password salah, maupun akun/nasabah nonaktif dijawab dengan pesan yang sama.
+        No. HP tidak dikenal, password salah, akun/nasabah nonaktif, maupun nasabah lembaga dijawab dengan pesan yang sama.
         Maksimal **5 kali gagal per menit per No. HP + IP** dan **20 kali gagal per 60 menit per No. HP** dari semua IP.
       security:
         - xsrf: []
@@ -570,7 +585,7 @@ paths:
       description: |
         Hanya field di skema `ProfilInput` yang disimpan; `nama`, `nis`, `kelas`, `jenis`, dan **`no_hp`** diabaikan
         bila dikirim (No. HP diganti lewat `PUT /nasabah/no-hp`). Data wali wajib untuk siswa, opsional untuk
-        guru/karyawan/lembaga.
+        guru/karyawan.
       requestBody:
         required: true
         content:
@@ -799,7 +814,7 @@ components:
 
   responses:
     BelumLogin:
-      description: Belum login, sesi habis, token kedaluwarsa/dicabut, akun/nasabah dinonaktifkan, akun dihapus/direset, atau password diganti dari tempat lain.
+      description: Belum login, sesi habis, token kedaluwarsa/dicabut, akun/nasabah dinonaktifkan, nasabahnya lembaga, akun dihapus/direset, atau password diganti dari tempat lain.
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Pesan' }
@@ -896,7 +911,7 @@ components:
       properties:
         nama: { type: string, description: Tampilkan untuk konfirmasi "Apakah ini Anda?"., example: Ayu Lestari }
         kelas: { type: [string, 'null'], example: X AKL 1 }
-        jenis_nasabah: { type: string, enum: [siswa, guru, karyawan, lembaga] }
+        jenis_nasabah: { type: string, enum: [siswa, guru, karyawan], description: Nasabah lembaga tidak bisa memakai Internet Banking. }
         wajib_wali: { type: boolean, description: True untuk siswa; data wali wajib di langkah 2. }
         berlaku_sampai: { type: string, format: date-time, description: Batas waktu mengirim langkah 2., example: '2026-11-12T09:15:00+07:00' }
         aktivasi_token: { type: string, description: Hanya pada permintaan tanpa sesi (aplikasi mobile). Kirim kembali di langkah 2; sekali pakai. }
@@ -928,11 +943,11 @@ components:
       required: [id, nis, nama, nama_panggilan, kelas, jenis_nasabah, nomor_rekening, no_hp, login_terakhir]
       properties:
         id: { type: string, format: uuid, description: ID nasabah. }
-        nis: { type: string, description: NIS; nomor nasabah untuk guru/karyawan/lembaga tanpa NIS., example: '25041' }
+        nis: { type: string, description: NIS; nomor nasabah untuk guru/karyawan tanpa NIS., example: '25041' }
         nama: { type: string, example: Rizky Ramadhan }
         nama_panggilan: { type: string, description: Kata pertama nama., example: Rizky }
         kelas: { type: [string, 'null'], example: XII TJKT 3 }
-        jenis_nasabah: { type: string, enum: [siswa, guru, karyawan, lembaga] }
+        jenis_nasabah: { type: string, enum: [siswa, guru, karyawan], description: Nasabah lembaga tidak bisa memakai Internet Banking. }
         nomor_rekening:
           type: array
           description: Nomor semua rekening milik nasabah (dipakai aturan password).
@@ -952,7 +967,7 @@ components:
         nama: { type: string, example: Rizky Ramadhan }
         nis: { type: string, example: '25041' }
         kelas: { type: [string, 'null'], example: XII TJKT 3 }
-        jenis_nasabah: { type: string, enum: [siswa, guru, karyawan, lembaga] }
+        jenis_nasabah: { type: string, enum: [siswa, guru, karyawan], description: Nasabah lembaga tidak bisa memakai Internet Banking. }
         tempat_lahir: { type: [string, 'null'], example: Semarang }
         tanggal_lahir: { type: [string, 'null'], format: date, example: '2008-03-14' }
         jenis_kelamin: { type: [string, 'null'], enum: [L, P, null] }

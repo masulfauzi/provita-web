@@ -2,6 +2,8 @@
 
 API **hanya baca** untuk frontend `provita-ib` (Vue 3) di `ib.<domain>` dan aplikasi mobile. Nasabah **mengaktivasi akun sendiri** (NISN/No. nasabah + nomor rekening, lalu mengisi data pribadi, No. HP, dan password), kemudian **login dengan No. HP** untuk melihat saldo, mutasi, dan mengunduh rekening koran PDF.
 
+**Tidak tersedia untuk nasabah lembaga** (OSIS, koperasi, kas kelas, dll.), termasuk akun lembaga yang sudah ada: lihat [Nasabah lembaga](#nasabah-lembaga).
+
 > **Aplikasi mobile, mulai dari [Aplikasi mobile](#aplikasi-mobile-bearer-token).**
 >
 > **Frontend web, mulai dari [Perubahan untuk frontend](#perubahan-untuk-frontend-v2) dan [Panduan layar](#panduan-layar-frontend).**
@@ -74,7 +76,7 @@ GET  /nasabah/me             Authorization: Bearer <token>
 
 **Logout** — `DELETE /nasabah/token` → `204`, hanya token itu yang dicabut. `POST /nasabah/logout` dengan Bearer token berefek sama. Dari sesi web, `DELETE /nasabah/token` dijawab `400`.
 
-**Token menjadi `401`** bila kedaluwarsa, dicabut, akun/nasabah dinonaktifkan, akun dihapus nasabah atau direset teller, atau password diganti dari perangkat lain. Ganti password lewat token mempertahankan token itu dan mencabut token lain serta semua sesi web; ganti password dari web mencabut semua token.
+**Token menjadi `401`** bila kedaluwarsa, dicabut, akun/nasabah dinonaktifkan, nasabahnya lembaga, akun dihapus nasabah atau direset teller, atau password diganti dari perangkat lain. Ganti password lewat token mempertahankan token itu dan mencabut token lain serta semua sesi web; ganti password dari web mencabut semua token.
 
 **Aktivasi tanpa sesi** — `aktivasi/cek` menambahkan `aktivasi_token` di `data`. Kirim kembali di `POST /nasabah/aktivasi` bersama field langkah 2 yang biasa.
 - Berlaku 15 menit dan sekali pakai; validasi gagal (`422`) tidak menghanguskannya.
@@ -82,6 +84,19 @@ GET  /nasabah/me             Authorization: Bearer <token>
 - Sesi web tidak pernah mendapat `aktivasi_token`, dan field itu diabaikan pada permintaan dengan sesi.
 
 **Pemisahan token:** token nasabah ditolak di semua route `auth:sanctum` (API petugas), dan token petugas (`POST /auth/token`) ditolak di `/nasabah/*`.
+
+## Nasabah lembaga
+
+Internet Banking dan aplikasi mobile tidak tersedia untuk nasabah berjenis lembaga. Klien yang sudah ada tidak perlu diubah:
+
+| Situasi | Respons |
+| --- | --- |
+| `aktivasi/cek`, identitas + rekening (+ kode bila wajib) cocok | `422` `errors.identitas`: "Internet Banking dan aplikasi mobile tidak tersedia untuk nasabah lembaga. Hubungi teller Bank Mini.". Bila ada yang tidak cocok, respons gagal biasa yang sama dengan nasabah lain |
+| `aktivasi` (langkah 2) setelah nasabah menjadi lembaga | `403 VERIFIKASI_DIPERLUKAN` |
+| `login` / `token` dengan akun lembaga lama | `422` "No. HP atau password salah.", sama persis dengan password salah |
+| Sesi cookie atau Bearer token lembaga yang sudah ada | `401` di request berikutnya |
+
+Teller tidak bisa menerbitkan kode aktivasi untuk lembaga. Akun, token, dan kode lembaga yang dibuat sebelum aturan ini dihapus dengan `php artisan lembaga:periksa --hapus-akun-ib` (lihat README, *Merilis aturan lembaga*).
 
 ## Perubahan untuk frontend (v2)
 
@@ -116,11 +131,11 @@ Sebelum memanggil endpoint `POST` pertama, panggil `GET /sanctum/csrf-cookie`. B
 - Tautan **"Belum punya akun? Aktivasi di sini"** ke halaman Aktivasi, dan teks kecil **"Lupa password atau ganti nomor? Hubungi teller Bank Mini."**
 
 ### 2. Aktivasi langkah 1 — Verifikasi
-- Field: **NISN / No. Nasabah**, **Nomor Rekening**, dan **Kode aktivasi**. Bantuan: *"Siswa: NISN. Guru/karyawan/lembaga: No. nasabah dari teller (mis. NSB-000123)."*
+- Field: **NISN / No. Nasabah**, **Nomor Rekening**, dan **Kode aktivasi**. Bantuan: *"Siswa: NISN. Guru/karyawan: No. nasabah dari teller (mis. NSB-000123)."*
 - `POST /nasabah/aktivasi/cek` `{ identitas, no_rekening }`.
 - `200` → tampilkan konfirmasi **"Apakah ini Anda? {nama} – {kelas}"**, simpan `wajib_wali` & `berlaku_sampai`, lanjut ke langkah 2.
 - `409 SUDAH_AKTIVASI` → tampilkan `message`, tombol ke halaman Login.
-- `422` → `errors.identitas[0]` + `sisa_percobaan`. `429` → hitung mundur.
+- `422` → `errors.identitas[0]` + `sisa_percobaan` (bila ada). `429` → hitung mundur. Nasabah lembaga juga dijawab `422` `errors.identitas` (tanpa `sisa_percobaan`), jadi tidak perlu penanganan khusus.
 - Field **Kode aktivasi** (`kode_aktivasi`, tampilan `XXXX-XXXX`). Bantuan: *"Minta kode ke teller Bank Mini."* Kirim apa adanya; jangan diwajibkan di frontend selama saklar server mati. `422` dengan `errors.kode_aktivasi[0]` → tampilkan di field ini.
 
 ### 3. Aktivasi langkah 2 — Data pribadi, No. HP, password
@@ -174,7 +189,7 @@ Sebelum memanggil endpoint `POST` pertama, panggil `GET /sanctum/csrf-cookie`. B
 { "identitas": "0090025039", "no_rekening": "25039", "kode_aktivasi": "K7QM-4XWP" }
 ```
 
-- `identitas`: **NISN** untuk siswa; **No. nasabah** untuk guru/karyawan/lembaga (`NSB-000123`, awalan `NSB-` boleh tidak ditulis, huruf besar/kecil bebas).
+- `identitas`: **NISN** untuk siswa; **No. nasabah** untuk guru/karyawan (`NSB-000123`, awalan `NSB-` boleh tidak ditulis, huruf besar/kecil bebas).
 - `no_rekening`: salah satu rekening milik nasabah yang belum ditutup.
 - `kode_aktivasi`: lihat [Kode aktivasi](#kode-aktivasi); diabaikan selama saklar server mati.
 - **Berhasil `200`:**
@@ -192,7 +207,14 @@ Sebelum memanggil endpoint `POST` pertama, panggil `GET /sanctum/csrf-cookie`. B
 ```
 
 - **`409`:** `{ "message": "Akun sudah diaktivasi. …", "kode": "SUDAH_AKTIVASI" }`.
-- **Batas:** 5 gagal per menit per identitas + IP → `429` + `Retry-After`.
+- **Nasabah lembaga `422`**, hanya bila identitas, rekening, dan kode (saat [wajib](#kode-aktivasi)) cocok, termasuk lembaga yang masih punya akun lama (bukan `409`):
+
+```json
+{ "message": "Internet Banking dan aplikasi mobile tidak tersedia untuk nasabah lembaga. Hubungi teller Bank Mini.",
+  "errors": { "identitas": ["Internet Banking dan aplikasi mobile tidak tersedia untuk nasabah lembaga. Hubungi teller Bank Mini."] } }
+```
+
+- **Batas:** 5 gagal per menit per identitas + IP → `429` + `Retry-After`. Respons lembaga dihitung seperti verifikasi berhasil (menghapus hitungan gagal).
 
 #### Kode aktivasi
 
@@ -242,7 +264,7 @@ Kode baru dihabiskan saat langkah 2 berhasil. Bila di antara kedua langkah kode 
 
 - `no_hp` boleh `08…`, `62…`, atau `+62 …`. NIS/NISN/nomor rekening **tidak** diterima.
 - **Berhasil:** `200 { "data": <Me> }`.
-- **Gagal:** No. HP tidak terdaftar, password salah, atau akun/nasabah nonaktif. Pesannya selalu sama:
+- **Gagal:** No. HP tidak terdaftar, password salah, akun/nasabah nonaktif, atau nasabah lembaga. Pesannya selalu sama:
 
 ```json
 { "message": "No. HP atau password salah.", "errors": { "no_hp": ["No. HP atau password salah."] }, "sisa_percobaan": 3 }
@@ -260,7 +282,7 @@ Kode baru dihabiskan saat langkah 2 berhasil. Bila di antara kedua langkah kode 
 } }
 ```
 
-- `nis`: berisi nomor nasabah untuk guru/lembaga yang tidak punya NIS.
+- `nis`: berisi nomor nasabah untuk guru/karyawan yang tidak punya NIS.
 - `no_hp`: No. HP login.
 - `login_terakhir`: login berhasil **sebelum** sesi ini, atau `null`.
 

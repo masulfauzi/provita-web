@@ -666,11 +666,13 @@ Login bergantian sebagai `teller`, `admin1`, dan `bendahara`. Beri ✅ bila sesu
 | UMM-06 | **Dua teller bersamaan:** `teller` (browser 1) dan `teller2` (browser 2) menyiapkan penarikan R2 (saldo Rp 100.000) masing-masing `60.000` sampai dialog konfirmasi, lalu konfirmasi hampir bersamaan. | Hanya **satu** penarikan berhasil. Yang lain: "Saldo tidak cukup. Saldo Rp 40.000, penarikan Rp 60.000." Saldo R2 tidak pernah minus. | | |
 | UMM-07 | **Nominal besar & desimal:** setor R1 `1.500,50`. | Diterima, saldo dan terbilang menampilkan desimal dengan benar (koma), atau isian tidak mengizinkan desimal; catat perilakunya. | | |
 | UMM-08 | Muat ulang (F5) di tengah halaman mana pun. | Halaman tampil kembali normal, tetap login. | | |
-| UMM-09 | **Rekening lembaga:** buka detail OSIS (NSB-19) → **Buka rekening**, jenis Tabungan Pelajar, setoran awal `50.000`. Lalu buka rekening OSIS lagi dengan jenis **Tabungan Wisata**. | Nomor rekening = angka dari nomor nasabah OSIS, mis. NSB-000007 → **000007**; rekening Wisata → **41000007**. Tidak diminta NIS/NIP. | | |
+| UMM-09 | **Rekening lembaga:** buka detail OSIS (NSB-19) → **Buka rekening**. Lihat pilihan jenis rekening, lalu pilih Tabungan Pelajar, setoran awal `50.000`, simpan. Buka lagi **Buka rekening** untuk OSIS. Lalu tutup rekening OSIS tersebut (bagian 11) dan buka rekening OSIS sekali lagi dengan setoran `50.000`. | Pilihan jenis hanya **Tabungan Pelajar** dengan keterangan "Nasabah lembaga hanya bisa membuka Tabungan Pelajar." Nomor rekening = angka dari nomor nasabah OSIS, mis. NSB-000007 → **000007**; tidak diminta NIS/NIP. Pembukaan kedua: pesan "OSIS SMKN 2 Semarang adalah nasabah lembaga dan sudah punya rekening aktif …" dan tombol **Buka rekening** tidak bisa diklik. Setelah rekening ditutup, rekening baru bisa dibuka (nomor **0000071**). | | |
 | UMM-10 | **Tambahan modal (bendahara):** masih di sesi kas tanggal terakhir bagian 21. Login `bendahara`, buka **Kas → Sesi kas**, catat Saldo kas seharusnya (sebut **S**). Klik **Tambah modal**, isi nominal `200.000` dan keterangan `Uang dari brankas bendahara`, Simpan. | "Tambahan modal Rp 200.000 dicatat." Di bawah Modal awal muncul baris **Tambahan modal + Rp 200.000** dengan rincian jam · keterangan · (Bendahara). Saldo kas seharusnya menjadi **S + Rp 200.000**. Modal awal tidak berubah. | | |
 | UMM-11 | **Salah catat:** login `teller`, Tambah modal `1.000.000` keterangan `Salah ketik`. Lalu klik ikon tempat sampah pada baris itu → **Hapus**. Coba juga Simpan dengan nominal `0` atau keterangan kosong. | Setelah dicatat, saldo seharusnya naik Rp 1.000.000; setelah dihapus: "Tambahan modal Rp 1.000.000 dihapus." dan saldo kembali S + Rp 200.000. Nominal 0 / keterangan kosong tidak bisa disimpan. Log aktivitas berisi "Tambahan modal dicatat" dan "Tambahan modal dihapus". | | |
 | UMM-12 | Buka **Laporan kas harian** tanggal tersebut, lalu **Excel**. Lihat juga Dashboard. | Ada kelompok **Tambahan modal** (jam, keterangan, petugas, Rp 200.000) dan "Total tambahan modal Rp 200.000"; label saldo akhir menyebut "modal + tambahan modal + pemasukan − pengeluaran". Excel memuat baris yang sama. Dashboard "Saldo kas hari ini" ikut bertambah Rp 200.000. Riwayat sesi di halaman Sesi kas menampilkan "+ tambahan Rp 200.000". | | |
 | UMM-13 | Tutup sesi dengan uang fisik = saldo kas seharusnya (S + Rp 200.000). | Tanda **Cocok**, sesi ditutup tanpa selisih. Tombol **Tambah modal** dan ikon hapus tidak tampil lagi; rincian tambahan modal tetap terlihat. | | |
+| UMM-14 | **Ubah jenis menjadi lembaga:** buka nasabah **Budi Santoso** (R1 dan R2 aktif), klik **Ubah**, ganti jenis menjadi **Lembaga**, simpan. Ulangi dengan nasabah yang sudah aktivasi Internet Banking dan hanya punya satu Tabungan Pelajar aktif (bila ada). | Budi ditolak dengan pesan di bawah Jenis nasabah: "Tidak bisa diubah menjadi lembaga. Nasabah masih punya rekening aktif 29999999901 (Tabungan Pendidikan). …". Nasabah ber-akun IB: "… punya akun Internet Banking … Reset akun IB-nya terlebih dahulu." Data tidak berubah. | | |
+| UMM-15 | Ubah OSIS (lembaga) menjadi jenis **Karyawan** (isi jenis kelamin), simpan, lalu kembalikan menjadi **Lembaga**. | Keduanya tersimpan: OSIS hanya punya satu rekening aktif Tabungan Pelajar dan tidak punya akun IB. | | |
 
 ---
 
@@ -731,9 +733,9 @@ Dikerjakan di **database terpisah yang masih kosong** (tanpa data dari bagian 1�
 | --- | --- | --- | --- | --- |
 | IMP-01 | Buka **Data Master → Nasabah**. | Ada tombol **Impor dari Excel**. Sebagai `teller` dan `admin1` tombol ini tidak ada, dan alamat `/nasabah/impor` menampilkan 403. | | |
 | IMP-02 | Klik **Impor dari Excel**. | Halaman "Impor data sistem lama". Tanggal saldo awal terisi **30/10/2026**. Tombol Periksa tidak bisa diklik sebelum file dipilih. | | |
-| IMP-03 | Pilih `impor_salah.xlsx`, klik **Periksa**. | **Error (5)**: baris 2 "Nomor rekening (nipd) 26001 dipakai lebih dari satu baris: 2, 3.", baris 4 saldo "-5" tidak valid, baris 5 jenis nasabah "Alumni" tidak dikenal, baris 6 jenis rekening "Tabungan Haji" tidak ada di sistem, baris 7 "Siswa wajib punya NISN." Tombol **Impor sekarang** tidak bisa diklik. Daftar Nasabah masih kosong. | | |
+| IMP-03 | Pilih `impor_salah.xlsx`, klik **Periksa**. | **Error (6)**: baris 2 "Nomor rekening (nipd) 26001 dipakai lebih dari satu baris: 2, 3.", baris 4 saldo "-5" tidak valid, baris 5 jenis nasabah "Alumni" tidak dikenal, baris 6 jenis rekening "Tabungan Haji" tidak ada di sistem, baris 7 "Siswa wajib punya NISN.", baris 8 "Nasabah lembaga hanya bisa punya rekening Tabungan Pelajar, bukan Tabungan Wisata." Tombol **Impor sekarang** tidak bisa diklik. Daftar Nasabah masih kosong. | | |
 | IMP-04 | Pilih file `.csv` atau file lain, klik Periksa. | Ditolak: file Excel harus berformat xlsx. | | |
-| IMP-05 | Pilih `impor_uji.xlsx`, klik **Periksa**. | Ringkasan: **9** baris, **7** nasabah (Siswa 3, Guru 1, Lembaga 3), **9** rekening (Pelajar 5 Rp 4.180.000, Wisata 2 Rp 55.000, Wisuda 1 Rp 0, Foto Katalog 1 Rp 700.000), total **Rp 4.935.000**. **Error (0)** "Tidak ada error. Data siap diimpor." **Peringatan (3)**: baris 4 kelas berbeda dengan baris Pelajar, baris 6 tidak punya rekening Tabungan Pelajar, baris 9 nama sama dengan baris 8. | | |
+| IMP-05 | Pilih `impor_uji.xlsx`, klik **Periksa**. | Ringkasan: **9** baris, **7** nasabah (Siswa 3, Guru 1, Lembaga 2, Karyawan 1), **9** rekening (Pelajar 5 Rp 4.180.000, Wisata 2 Rp 55.000, Wisuda 1 Rp 0, Foto Katalog 1 Rp 700.000), total **Rp 4.935.000**. **Error (0)** "Tidak ada error. Data siap diimpor." **Peringatan (3)**: baris 4 kelas berbeda dengan baris Pelajar, baris 6 tidak punya rekening Tabungan Pelajar, baris 9 nama sama dengan baris 8. | | |
 | IMP-06 | Klik **Impor sekarang** → **Ya, impor**. | Pindah ke daftar Nasabah: "Impor selesai: 7 nasabah, 9 rekening, saldo Rp 4.935.000 (jurnal JU-…)." | | |
 | IMP-07 | Buka nasabah **Budi Santoso (contoh)**, lalu **Dedi Pratama**. | Budi: satu nasabah dengan 3 rekening: **25001** (Pelajar Rp 150.000), **42001** (Wisata Rp 50.000), **429999999901** (Wisuda Rp 0, nipd kosong → 42 + NISN). Kelas X AKL 1, NIS 25001, jenis kelamin kosong. Dedi: nama tanpa "(TAB WISATA)", kelas kosong, hanya rekening Wisata 42002. Ada dua lembaga Kas Kelas Contoh terpisah. | | |
 | IMP-08 | Buka salah satu rekening hasil impor. | Saldo sesuai Excel dengan catatan "Termasuk saldo awal migrasi Rp … per 30 Oktober 2026". Tabel Mutasi kosong (saldo awal bukan transaksi). Setoran berikutnya menambah saldo dengan benar. | | |
@@ -750,7 +752,7 @@ Pengujian sisi panel untuk akun Internet Banking nasabah dan isian alamat/wali b
 | ID | Skenario & langkah | Hasil yang diharapkan | Hasil | Catatan |
 | --- | --- | --- | --- | --- |
 | IBP-01 | Buka detail nasabah siswa **Budi Santoso**. | Kartu **Internet Banking**: tag **Belum aktivasi** dan keterangan "Nasabah mengaktivasi sendiri … dengan **NISN** {NISN Budi} dan salah satu nomor rekeningnya, lalu login memakai No. HP." Tidak ada tombol reset. | | |
-| IBP-02 | Buka detail nasabah guru atau lembaga. | Keterangan aktivasi memakai **No. nasabah** (NSB-…), bukan NISN. | | |
+| IBP-02 | Buka detail nasabah guru atau karyawan. | Keterangan aktivasi memakai **No. nasabah** (NSB-…), bukan NISN. | | |
 | IBP-03 | Aktivasi Budi lewat aplikasi IB (atau `/docs/api` → *Try it out*: `csrf-cookie` → `aktivasi/cek` dengan NISN + nomor rekening Budi → `aktivasi` dengan No. HP `081311112222`). Muat ulang detail Budi. | Kartu berubah: **Aktif**, No. HP login `081311112222`, tanggal diaktivasi hari ini, login terakhir "belum pernah". Tombol **Reset akun IB** muncul. | | |
 | IBP-04 | Klik **Reset akun IB** → **Ya, reset**. | "Akun Internet Banking Budi Santoso direset. Nasabah perlu aktivasi ulang." Kartu kembali **Belum aktivasi**. Bila Budi sedang login di IB, permintaan berikutnya ditolak (keluar). Login dengan `081311112222` gagal; aktivasi ulang dengan NISN + rekening berhasil. | | |
 | IBP-05 | Sebagai `admin1`, buka detail nasabah yang sudah aktivasi (atau kirim `POST /nasabah/{id}/reset-akun-ib`). | Tombol Reset akun IB tidak tampil; permintaan langsung ditolak 403. | | |
@@ -767,6 +769,9 @@ Pengujian sisi panel untuk akun Internet Banking nasabah dan isian alamat/wali b
 | IBP-16 | *(Saklar `IB_KODE_AKTIVASI_WAJIB=true`)* Aktivasi dengan kode kosong, kode salah, lalu kode benar (huruf kecil, tanpa strip). | Kosong: "Kode aktivasi wajib diisi. Minta kode ke teller Bank Mini." Salah: "Data aktivasi tidak cocok. Periksa NISN/No. nasabah, nomor rekening, dan kode aktivasi." Benar: berhasil. | | |
 | IBP-17 | *(Saklar menyala)* Reset akun IB nasabah dari IBP-16, lalu aktivasi lagi dengan kode yang sama. | Pesan reset menyebut "dengan kode aktivasi baru". Kode lama ditolak, status panel **Kode sudah dipakai**; kode baru dari teller diterima. | | |
 | IBP-18 | Sebagai `bendahara`, buka **Log aktivitas**. Sebagai `admin1`, buka `/nasabah/kode-aktivasi`. | Penerbitan (satuan dan massal) dan pemakaian kode tercatat dengan nama petugas, tanpa kodenya. `admin1` mendapat 403. | | |
+| IBP-19 | Buka detail OSIS (lembaga). | Kartu **Internet Banking**: tag **Tidak tersedia untuk lembaga** dan keterangan "Internet Banking dan aplikasi mobile tidak tersedia untuk nasabah lembaga." Tidak ada tombol terbitkan kode aktivasi. | | |
+| IBP-20 | Aktivasi OSIS lewat aplikasi IB (atau `/docs/api`): No. nasabah OSIS + nomor rekening **orang lain**, lalu + nomor rekening OSIS yang benar. | Rekening salah: pesan biasa "NISN/No. nasabah atau nomor rekening tidak cocok." Data benar: "Internet Banking dan aplikasi mobile tidak tersedia untuk nasabah lembaga. Hubungi teller Bank Mini." dan tidak bisa lanjut ke langkah 2. | | |
+| IBP-21 | *(Developer, di server uji)* `php artisan lembaga:periksa`, lalu `php artisan lembaga:periksa --hapus-akun-ib` → **yes**. | Laporan tiga bagian (rekening lembaga bermasalah dengan saldo, akun IB/token/kode lembaga, autodebet lembaga) dengan total. Penghapusan hanya mengenai akun IB, token, dan kode lembaga; rekening dan saldo tidak berubah; Log aktivitas berisi "Akun Internet Banking nasabah lembaga dihapus" per akun. Dijalankan lagi: "Tidak ada … yang perlu dihapus." | | |
 
 ---
 
@@ -797,12 +802,12 @@ Pengujian sisi panel untuk akun Internet Banking nasabah dan isian alamat/wali b
 | 21. Autodebet | 16 | | | |
 | 22. Log aktivitas | 8 | | | |
 | 23. Hak akses | 10 | | | |
-| 24. Uji umum & ketahanan | 13 | | | |
+| 24. Uji umum & ketahanan | 15 | | | |
 | 25. Komputer terdaftar | 11 | | | |
 | 26. Pinjaman | 18 | | | |
 | 27. Impor data sistem lama | 11 | | | |
-| 28. Akun Internet Banking (panel) | 18 | | | |
-| **Total** | **326** | | | |
+| 28. Akun Internet Banking (panel) | 21 | | | |
+| **Total** | **331** | | | |
 
 **Daftar bug ditemukan**
 

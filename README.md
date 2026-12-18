@@ -69,7 +69,7 @@ Akun **teller** hanya bisa login dan bertransaksi dari komputer yang didaftarkan
 | --- | --- |
 | `composer run dev` | Server pengembangan (serve + queue + pail + vite) |
 | `vendor/bin/pest` | Semua test (SQLite in-memory) |
-| `TEST_MYSQL_DATABASE=bank_provita_test vendor/bin/pest --group=mysql` | Test row lock dua penarikan bersamaan di MySQL (database akan dikosongkan) |
+| `TEST_MYSQL_DATABASE=bank_provita_test vendor/bin/pest --group=mysql` | Test row lock di MySQL: dua penarikan bersamaan, dua pembukaan rekening lembaga bersamaan (database akan dikosongkan) |
 | `vendor/bin/pint` | Merapikan kode PHP |
 | `npm run lint` / `npm run format` | ESLint / Prettier untuk Vue & JS |
 | `npm run build` | Build aset produksi |
@@ -77,6 +77,7 @@ Akun **teller** hanya bisa login dan bertransaksi dari komputer yang didaftarkan
 | `php artisan permission:sync-modules [--prune]` | Sinkronisasi role & permission |
 | `php artisan saldo:rekonsiliasi [--fix]` | Cek/perbaiki saldo rekening dari saldo awal + mutasi |
 | `php artisan akuntansi:jurnal-transaksi` | Membuat jurnal untuk transaksi tabungan yang belum dijurnal (aman diulang) |
+| `php artisan lembaga:periksa [--hapus-akun-ib] [--force]` | Laporan data lembaga yang melanggar aturan lembaga (hanya baca); `--hapus-akun-ib` menghapus akun IB, token, dan kode aktivasi lembaga |
 | `php artisan backup:run --only-db` | Backup database manual |
 | `php artisan schedule:list` | Daftar jadwal |
 
@@ -135,6 +136,14 @@ Penerimaan & pengeluaran kas tidak punya tabel sendiri: dicatat di tabel `transa
 
 **Jenis nasabah**: siswa, guru, karyawan, dan lembaga (konstanta `Nasabah::JENIS`). Nomor rekening = prefix jenis rekening + NISN/NIS (siswa), NIP (guru/karyawan), atau angka nomor nasabah untuk **lembaga** (mis. NSB-000123 → `000123`); lembaga tidak memakai jenis kelamin, NIS/NIK, maupun data lahir.
 
+**Aturan nasabah lembaga** (OSIS, koperasi, kas kelas, dll.):
+
+- Hanya boleh punya **satu rekening aktif**, jenis **Tabungan Pelajar** (kode `tabungan`). Setelah rekening itu ditutup, lembaga boleh membuka lagi. Aturan ditegakkan di `RekeningService::buka()` setelah baris nasabah dikunci (`lockForUpdate`), sehingga berlaku dari jalur mana pun dan dua permintaan bersamaan tidak bisa sama-sama lolos. Halaman Buka rekening hanya menawarkan Tabungan Pelajar untuk lembaga dan menonaktifkan tombol bila lembaga sudah punya rekening aktif.
+- Mengubah jenis nasabah **menjadi** lembaga ditolak bila nasabah punya rekening aktif selain Tabungan Pelajar, lebih dari satu rekening aktif, atau akun Internet Banking (reset dulu). Kode aktivasi yang belum dipakai hangus. Dari lembaga ke jenis lain tetap boleh.
+- Impor: baris lembaga dengan jenis rekening selain Tabungan Pelajar menjadi error.
+- **Internet Banking dan aplikasi mobile tidak tersedia** untuk lembaga, termasuk akun yang sudah ada: login dijawab sama dengan password salah, sesi dan token yang ada ditolak `401` di request berikutnya, aktivasi dijawab pesan khusus (lihat `docs/api-nasabah.md`), dan kode aktivasi tidak bisa diterbitkan. Detail nasabah menampilkan "Tidak tersedia untuk lembaga"; tombol Reset akun IB tetap ada selama akun lama masih tersimpan.
+- Data yang dibuat sebelum aturan ini tidak diubah otomatis. `php artisan lembaga:periksa` melaporkan (hanya baca) rekening aktif lembaga yang berlebih atau bukan Tabungan Pelajar beserta saldonya, lembaga yang masih punya akun IB/token/kode aktivasi, dan autodebet milik lembaga. Rekening berlebih diselesaikan teller secara manual (tarik lalu setor ke Tabungan Pelajar, lalu tutup rekeningnya); autodebetnya dihentikan dari menu Autodebet.
+
 **Cetak buku tabungan** (tombol **Cetak buku** di halaman rekening, permission `rekening.cetak`): mencetak baris `No | Tanggal | Sandi | Debit | Kredit | Saldo | Paraf` langsung ke halaman buku tabungan fisik. Data dipilih dari mutasi yang belum dicetak, rentang nomor, atau rentang tanggal, lalu bisa dicentang manual; posisi mulai (halaman, baris) default melanjutkan cetakan terakhir dan otomatis pindah halaman. Sandi: 01 setoran, 02 penarikan, 03 koreksi, 04 biaya administrasi, 05 tutup rekening, 06 autodebet keluar, 07 autodebet masuk; paraf = inisial petugas. Setelah dicetak, petugas mengonfirmasi agar baris ditandai (tabel `cetak_buku_tabungan`; cetak ulang tercatat sebagai riwayat). Posisi cetak (baris per halaman, jarak atas/kiri, tinggi baris, lebar kolom dalam mm) diatur di Pengaturan → Umum.
 
 **Autodebet** (menu Tabungan → Autodebet, permission `autodebet.lihat`/`autodebet.kelola`): pindah buku terjadwal dari Tabungan Pelajar (rekening utama) ke rekening lain milik nasabah yang sama (Wisata, Wisuda, Foto Katalog, dll.). Nominal ditentukan nasabah lewat teller; periode mingguan (hari Senin–Minggu) atau bulanan (tanggal 1–28); target opsional. Autodebet diproses saat **sesi kas dibuka** untuk semua jadwal yang jatuh tempo s.d. tanggal transaksi (termasuk yang terlewat). Saldo kurang dicatat gagal lalu lanjut ke jadwal berikutnya; bila target tercapai, debet terakhir sebesar sisa target lalu status menjadi selesai. Transaksinya berjenis `pindah_keluar`/`pindah_masuk` (tidak memengaruhi kas fisik maupun laporan kas harian, jurnal D/K Simpanan) dan tidak bisa dikoreksi per baris; hentikan atau ubah autodebetnya.
@@ -143,7 +152,7 @@ Penerimaan & pengeluaran kas tidak punya tabel sendiri: dicatat di tabel `transa
 
 **Impor data sistem lama** (Data Master → Nasabah → **Impor dari Excel**, permission `nasabah.impor`, khusus bendahara; dipakai sekali saat migrasi): file .xlsx berkolom `kelas, nipd, nisn, nama_nasabah, saldo, jenis_nasabah, jenis_rekening`, satu baris = satu rekening. Siswa dikelompokkan per NISN (nama, kelas, dan NIS diambil dari baris Tabungan Pelajar); guru/karyawan/lembaga satu baris satu nasabah; jenis kelamin dikosongkan. Nomor rekening = `nipd` (nomor lama), atau prefix jenis + NISN bila kosong. **Periksa** menampilkan ringkasan, error, dan peringatan per nomor baris tanpa menyimpan; **Impor sekarang** hanya aktif bila tidak ada error dan berjalan dalam satu DB transaction. Saldo masuk sebagai `saldo_awal` rekening (tanpa baris transaksi, tidak muncul di sesi kas/buku tabungan), lalu satu jurnal D Kas / K Simpanan tabungan nasabah per tanggal saldo awal (default 30-10-2026). NISN atau nomor rekening yang sudah ada ditolak, sehingga impor tidak bisa terjadi dua kali. File asli `docs/data_nasabah.xlsx` berisi data pribadi dan diabaikan git.
 
-**Internet Banking nasabah** (API untuk frontend `provita-ib` dan aplikasi mobile, hanya baca): nasabah **aktivasi sendiri** (NISN untuk siswa / No. nasabah untuk guru & lembaga + nomor rekening, lalu isi data pribadi, No. HP, dan password) → **login dengan No. HP** (guard `nasabah`; web memakai Sanctum SPA dengan cookie sesi sendiri, aplikasi mobile memakai Bearer token dari `POST /api/v1/nasabah/token` yang berlaku `IB_TOKEN_HARI` hari) → saldo, mutasi, PDF rekening koran, ganti password, ganti No. HP, hapus akun login sendiri. Kepemilikan rekening ditegakkan di API (404 untuk rekening orang lain). Nasabah yang lupa password atau ganti nomor direset teller lewat tombol **Reset akun IB** di detail nasabah (permission `nasabah.reset_password_ib`), lalu aktivasi ulang. **Kode aktivasi** (permission `nasabah.kode_aktivasi`, teller & bendahara): kode sekali pakai yang berlaku 14 hari, diterbitkan dari detail nasabah atau per kelas (Nasabah → **Kode aktivasi**, PDF slip untuk digunting); baru diwajibkan API bila `IB_KODE_AKTIVASI_WAJIB=true`. Detail endpoint, kode error, dan konfigurasi `.env` (CORS, `SANCTUM_STATEFUL_DOMAINS`, `IB_SESSION_DOMAIN`) ada di [`docs/api-nasabah.md`](docs/api-nasabah.md); dokumentasi Swagger (OpenAPI 3.1) bisa dibuka publik di `/docs/api` dari spesifikasi [`docs/openapi/nasabah.yaml`](docs/openapi/nasabah.yaml). Lokal: `SANCTUM_STATEFUL_DOMAINS=localhost:5173`, lalu jalankan `provita-ib` dengan `VITE_USE_MOCK=false VITE_API_URL=http://localhost:8000`; seeder lokal membuat nasabah contoh (NISN `0090025039` + rekening `25039` belum aktivasi; login `081234567890` / `Provita2026`).
+**Internet Banking nasabah** (API untuk frontend `provita-ib` dan aplikasi mobile, hanya baca): nasabah **aktivasi sendiri** (NISN untuk siswa / No. nasabah untuk guru & karyawan + nomor rekening; tidak tersedia untuk lembaga, lalu isi data pribadi, No. HP, dan password) → **login dengan No. HP** (guard `nasabah`; web memakai Sanctum SPA dengan cookie sesi sendiri, aplikasi mobile memakai Bearer token dari `POST /api/v1/nasabah/token` yang berlaku `IB_TOKEN_HARI` hari) → saldo, mutasi, PDF rekening koran, ganti password, ganti No. HP, hapus akun login sendiri. Kepemilikan rekening ditegakkan di API (404 untuk rekening orang lain). Nasabah yang lupa password atau ganti nomor direset teller lewat tombol **Reset akun IB** di detail nasabah (permission `nasabah.reset_password_ib`), lalu aktivasi ulang. **Kode aktivasi** (permission `nasabah.kode_aktivasi`, teller & bendahara): kode sekali pakai yang berlaku 14 hari, diterbitkan dari detail nasabah atau per kelas (Nasabah → **Kode aktivasi**, PDF slip untuk digunting); baru diwajibkan API bila `IB_KODE_AKTIVASI_WAJIB=true`. Detail endpoint, kode error, dan konfigurasi `.env` (CORS, `SANCTUM_STATEFUL_DOMAINS`, `IB_SESSION_DOMAIN`) ada di [`docs/api-nasabah.md`](docs/api-nasabah.md); dokumentasi Swagger (OpenAPI 3.1) bisa dibuka publik di `/docs/api` dari spesifikasi [`docs/openapi/nasabah.yaml`](docs/openapi/nasabah.yaml). Lokal: `SANCTUM_STATEFUL_DOMAINS=localhost:5173`, lalu jalankan `provita-ib` dengan `VITE_USE_MOCK=false VITE_API_URL=http://localhost:8000`; seeder lokal membuat nasabah contoh (NISN `0090025039` + rekening `25039` belum aktivasi; login `081234567890` / `Provita2026`).
 
 ## Deploy di VPS
 
@@ -167,6 +176,22 @@ Urutannya penting: saklar baru dinyalakan setelah semua aplikasi nasabah punya k
 2. Teller menerbitkan dan membagikan kode (berlaku 14 hari, jadi jangan terlalu jauh sebelum langkah 4).
 3. Deploy `provita-ib` dan rilis aplikasi mobile yang punya kolom kode.
 4. Ubah `.env` menjadi `IB_KODE_AKTIVASI_WAJIB=true`, lalu `php artisan config:cache`. Nasabah yang sedang di antara langkah 1 dan 2 aktivasi diminta mengulang dari langkah 1. Untuk kembali, ubah ke `false` dan `config:cache` lagi.
+
+### Merilis aturan lembaga
+
+Setelah deploy (tidak ada migration baru):
+
+1. Lihat laporannya dulu, tanpa mengubah data:
+   ```bash
+   php artisan lembaga:periksa
+   ```
+   Sejak deploy, lembaga sudah tidak bisa login IB/mobile maupun membuka rekening baru yang melanggar aturan; laporan ini untuk data lama.
+2. Hapus akun Internet Banking, token aplikasi, dan kode aktivasi milik lembaga (ada konfirmasi; `--force` untuk melewatinya):
+   ```bash
+   php artisan lembaga:periksa --hapus-akun-ib
+   ```
+   Setiap akun yang dihapus tercatat di Log Aktivitas (event `hapus_akun_ib_lembaga`). Rekening, saldo, transaksi, dan autodebet tidak disentuh; aman dijalankan ulang.
+3. Rekening lembaga yang berlebih dan autodebet lembaga di laporan diselesaikan teller secara manual sesuai keputusan sekolah. Jalankan `php artisan lembaga:periksa` lagi untuk memeriksa hasilnya.
 
 ### IP klien
 
