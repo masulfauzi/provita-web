@@ -4,6 +4,7 @@ namespace App\Http\Modules\Rekening\Services;
 
 use App\Http\Modules\Nasabah\Models\Nasabah;
 use App\Http\Modules\Pengaturan\Services\PengaturanService;
+use App\Http\Modules\Rekening\Exports\RekeningExport;
 use App\Http\Modules\Rekening\Models\JenisRekening;
 use App\Http\Modules\Rekening\Models\Rekening;
 use App\Http\Modules\Transaksi\Services\TransaksiService;
@@ -28,14 +29,84 @@ class RekeningService
      */
     public function paginate(string $search = '', array $filters = [], int $perPage = 15): LengthAwarePaginator
     {
-        return Rekening::query()
+        return $this->daftar($search, $filters)
             ->with(['nasabah:id,nomor,nama,nis,kelas', 'jenisRekening:id,kode,nama'])
+            ->paginate(min(max($perPage, 5), 100))
+            ->withQueryString();
+    }
+
+    /**
+     * Kueri daftar rekening (pencarian + filter jenis/status, urut nomor) tanpa relasi dan
+     * paginasi. Dipakai bersama oleh daftar rekening dan ekspor Excel agar isinya selalu sama.
+     *
+     * @param  array{jenis_rekening_id?: string|null, status?: string|null}  $filters
+     * @return Builder<Rekening>
+     */
+    public function daftar(string $search = '', array $filters = []): Builder
+    {
+        return Rekening::query()
             ->when($search !== '', fn (Builder $query) => $this->cari($query, $search))
             ->when($filters['jenis_rekening_id'] ?? null, fn ($query, $jenis) => $query->where('jenis_rekening_id', $jenis))
             ->when($filters['status'] ?? null, fn ($query, $status) => $query->where('status', $status))
-            ->orderBy('nomor')
-            ->paginate(min(max($perPage, 5), 100))
-            ->withQueryString();
+            ->orderBy('nomor');
+    }
+
+    /**
+     * Ekspor Excel untuk pencarian & filter yang sama dengan daftar rekening (semua halaman).
+     *
+     * @param  array{jenis_rekening_id?: string|null, status?: string|null}  $filters
+     */
+    public function ekspor(string $search, array $filters, User $user): RekeningExport
+    {
+        return new RekeningExport($this->daftar($search, $filters), [
+            'nama_bank' => $this->pengaturan->get('nama_bank') ?: (string) config('app.name'),
+            'waktu' => now(),
+            'petugas' => $user->name,
+            'filter' => $this->keteranganFilter($search, $filters),
+        ]);
+    }
+
+    /**
+     * Mencatat ekspor di Log Aktivitas. Teks pencarian tidak disimpan (bisa berisi nama atau
+     * NIS siswa); yang dicatat hanya apakah pencarian dipakai, filter jenis/status, dan jumlah baris.
+     *
+     * @param  array{jenis_rekening_id?: string|null, status?: string|null}  $filters
+     */
+    public function catatEkspor(User $user, string $search, array $filters, RekeningExport $export): void
+    {
+        $jenis = $filters['jenis_rekening_id'] ?? null;
+
+        activity('rekening')->causedBy($user)->event('ekspor')
+            ->withProperties([
+                'format' => 'xlsx',
+                'pencarian' => $search !== '',
+                'jenis_rekening' => $jenis ? JenisRekening::query()->whereKey($jenis)->value('nama') : null,
+                'status' => $filters['status'] ?? null,
+                'jumlah_rekening' => $export->jumlah(),
+            ])
+            ->log("Ekspor data rekening ke Excel ({$export->jumlah()} rekening)");
+    }
+
+    /**
+     * @param  array{jenis_rekening_id?: string|null, status?: string|null}  $filters
+     */
+    public function keteranganFilter(string $search, array $filters): string
+    {
+        $bagian = [];
+
+        if ($search !== '') {
+            $bagian[] = "pencarian \"{$search}\"";
+        }
+
+        if ($jenis = $filters['jenis_rekening_id'] ?? null) {
+            $bagian[] = 'jenis '.(JenisRekening::query()->whereKey($jenis)->value('nama') ?? '-');
+        }
+
+        if ($status = $filters['status'] ?? null) {
+            $bagian[] = 'status '.($status === Rekening::AKTIF ? 'aktif' : 'ditutup');
+        }
+
+        return $bagian === [] ? 'tidak ada (semua rekening, termasuk yang ditutup)' : implode('; ', $bagian);
     }
 
     /**

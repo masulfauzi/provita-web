@@ -19,10 +19,14 @@ use App\Support\Money;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
+use Maatwebsite\Excel\Facades\Excel;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 class RekeningController extends Controller
 {
@@ -46,6 +50,32 @@ class RekeningController extends Controller
             'filters' => $request->only('search', 'jenis_rekening_id', 'status'),
             'jenisOptions' => $this->jenis->options(),
         ]);
+    }
+
+    /**
+     * Unduh Excel semua rekening yang cocok dengan pencarian & filter daftar (semua halaman).
+     */
+    public function ekspor(Request $request): BinaryFileResponse
+    {
+        Gate::authorize('viewAny', Rekening::class);
+
+        $data = $request->validate([
+            'search' => ['nullable', 'string', 'max:255'],
+            'jenis_rekening_id' => ['nullable', 'uuid'],
+            'status' => ['nullable', Rule::in([Rekening::AKTIF, Rekening::TUTUP])],
+        ]);
+
+        $search = trim((string) ($data['search'] ?? ''));
+        $filters = Arr::only($data, ['jenis_rekening_id', 'status']);
+
+        $export = $this->service->ekspor($search, $filters, $request->user());
+        $response = Excel::download($export, 'rekening_'.now()->format('Y-m-d_Hi').'.xlsx');
+        $this->service->catatEkspor($request->user(), $search, $filters, $export);
+
+        // Berisi data pribadi nasabah: jangan disimpan cache browser/proxy.
+        $response->headers->set('Cache-Control', 'no-store, private');
+
+        return $response;
     }
 
     public function cari(Request $request): JsonResponse

@@ -7,6 +7,8 @@ use Illuminate\Support\Facades\Route;
 Route::middleware('can:rekening.lihat')->prefix('rekening')->name('rekening.')->group(function () {
     Route::get('/', [RekeningController::class, 'index'])->name('index');
     Route::get('/cari', [RekeningController::class, 'cari'])->name('cari');
+    // Sebelum /{rekening} agar "ekspor" tidak dibaca sebagai ID rekening.
+    Route::get('/ekspor', [RekeningController::class, 'ekspor'])->middleware('can:rekening.ekspor')->name('ekspor');
     Route::get('/create', [RekeningController::class, 'create'])->middleware('can:rekening.buka')->name('create');
     Route::post('/', [RekeningController::class, 'store'])->middleware('can:rekening.buka')->name('store');
     Route::get('/{rekening}', [RekeningController::class, 'show'])->name('show');
